@@ -33,6 +33,9 @@ def test_load_and_save_override(tmp_path: Path):
     mode, until = load_override(override_file)
     assert mode == "in"
     assert until is None
+    first_changed = json.loads(override_file.read_text())["changed_at"]
+    save_override(override_file, "in")
+    assert json.loads(override_file.read_text())["changed_at"] == first_changed
 
     # Save with until in future
     now = time.time()
@@ -124,6 +127,18 @@ def test_evaluate_presence_global_override(tmp_path: Path):
     assert status.effective == "out"
     assert status.global_eval.state == "out"
     assert status.global_eval.source.startswith("pinned: out")
+    assert status.changed_at is not None
+
+
+def test_auto_presence_duration_uses_latest_activity(tmp_path: Path):
+    now = 10_000.0
+    status = evaluate_presence(
+        clients=[TmuxClientInfo(session="swarm1", last_activity=9_950)],
+        now=now,
+        global_path=tmp_path / "global.json",
+    )
+    assert status.effective == "in"
+    assert status.changed_at == 9_950
 
 
 def test_evaluate_presence_local_override_precedence(tmp_path: Path):
@@ -235,6 +250,7 @@ def test_cli_presence_roundtrip(tmp_path: Path, monkeypatch, capsys):
     assert rc == 0
     out = json.loads(capsys.readouterr().out)
     assert out["global"]["mode"] == "auto"
+    assert "changed_at" in out
 
     # 2. Set global out
     rc = cli.main(["presence", "global", "out"])
@@ -248,6 +264,7 @@ def test_cli_presence_roundtrip(tmp_path: Path, monkeypatch, capsys):
     out = json.loads(capsys.readouterr().out)
     assert out["effective"] == "out"
     assert out["global"]["mode"] == "out"
+    assert out["global"]["changed_at"] is not None
 
     # 3. Reset global to auto
     rc = cli.main(["presence", "global", "auto"])

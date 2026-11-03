@@ -1398,13 +1398,16 @@ def main(argv: list[str] | None = None) -> int:
                         "state": status.local.state,
                         "source": status.local.source,
                         "idle_seconds": status.local.idle_seconds,
+                        "changed_at": status.local.changed_at,
                     },
                     "global": {
                         "mode": status.global_eval.mode,
                         "state": status.global_eval.state,
                         "source": status.global_eval.source,
                         "idle_seconds": status.global_eval.idle_seconds,
+                        "changed_at": status.global_eval.changed_at,
                     },
+                    "changed_at": status.changed_at,
                 }
                 print(json.dumps(data, indent=2))
             else:

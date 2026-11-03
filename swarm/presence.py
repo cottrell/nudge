@@ -83,7 +83,16 @@ def save_override(path: Path, mode: str, until: float | None = None) -> None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_suffix(".tmp")
+    previous: dict[str, Any] = {}
+    try:
+        previous = json.loads(path.read_text())
+    except (OSError, ValueError):
+        pass
     data: dict[str, Any] = {"mode": mode}
+    if previous.get("mode") == mode and previous.get("changed_at") is not None:
+        data["changed_at"] = previous["changed_at"]
+    else:
+        data["changed_at"] = time.time()
     if until is not None:
         data["until"] = until
     tmp_path.write_text(json.dumps(data) + "\n")
@@ -110,6 +119,7 @@ class ScopeEvaluation:
     idle_seconds: int | None = None
     client_count: int = 0
     until: float | None = None
+    changed_at: float | None = None
 
 
 @dataclass
@@ -118,10 +128,12 @@ class PresenceStatus:
     local: ScopeEvaluation
     global_eval: ScopeEvaluation
     session_name: str | None = None
+    changed_at: float | None = None
 
     def summary(self) -> str:
         lines = []
-        lines.append(f"Effective: {self.effective.upper()}")
+        duration = f" for {format_idle(max(0, int(time.time() - self.changed_at)))}" if self.changed_at else ""
+        lines.append(f"Effective: {self.effective.upper()}{duration}")
         if self.session_name:
             lines.append(f"  Local ({self.session_name}): {self.local.source}")
         else:
@@ -145,6 +157,7 @@ def evaluate_presence(
 
     # 1. Global evaluation
     g_mode, g_until = load_override(global_path)
+    g_changed_at = _override_changed_at(global_path, g_mode)
     if g_mode in ("in", "out"):
         g_until_str = f" until {time.strftime('%H:%M:%S', time.localtime(g_until))}" if g_until else ""
         g_eval = ScopeEvaluation(
@@ -152,6 +165,7 @@ def evaluate_presence(
             source=f"pinned: {g_mode}{g_until_str}",
             mode=g_mode,
             until=g_until,
+            changed_at=g_changed_at,
         )
     else:
         # Global auto: passive detection across ALL attached clients
@@ -163,6 +177,7 @@ def evaluate_presence(
                 mode="auto",
                 idle_seconds=None,
                 client_count=0,
+                changed_at=None,
             )
         else:
             latest = max(c.last_activity for c in clients)
@@ -174,6 +189,7 @@ def evaluate_presence(
                 mode="auto",
                 idle_seconds=idle,
                 client_count=g_count,
+                changed_at=latest,
             )
 
     # 2. Local evaluation
@@ -181,6 +197,7 @@ def evaluate_presence(
         local_path = local_presence_path(session_name)
 
     l_mode, l_until = load_override(local_path) if local_path else (None, None)
+    l_changed_at = _override_changed_at(local_path, l_mode) if local_path else None
     if l_mode in ("in", "out"):
         l_until_str = f" until {time.strftime('%H:%M:%S', time.localtime(l_until))}" if l_until else ""
         l_eval = ScopeEvaluation(
@@ -188,6 +205,7 @@ def evaluate_presence(
             source=f"pinned: {l_mode}{l_until_str}",
             mode=l_mode,
             until=l_until,
+            changed_at=l_changed_at,
         )
         effective = l_mode
     elif l_mode == "auto" and session_name:
@@ -201,6 +219,7 @@ def evaluate_presence(
                 mode="auto",
                 idle_seconds=None,
                 client_count=0,
+                changed_at=None,
             )
             effective = "out"
         else:
@@ -213,6 +232,7 @@ def evaluate_presence(
                 mode="auto",
                 idle_seconds=idle,
                 client_count=s_count,
+                changed_at=latest,
             )
             effective = state
     else:
@@ -224,9 +244,25 @@ def evaluate_presence(
         )
         effective = g_eval.state
 
+    effective_changed_at = (
+        l_eval.changed_at if l_eval.state == effective and l_eval.changed_at is not None
+        else g_eval.changed_at if g_eval.state == effective else None
+    )
     return PresenceStatus(
         effective=effective,
         local=l_eval,
         global_eval=g_eval,
         session_name=session_name,
+        changed_at=effective_changed_at,
     )
+
+
+def _override_changed_at(path: Path, mode: str | None) -> float | None:
+    if not mode:
+        return None
+    try:
+        data = json.loads(path.read_text())
+        changed_at = data.get("changed_at")
+        return float(changed_at) if changed_at is not None else None
+    except (OSError, ValueError, TypeError):
+        return None

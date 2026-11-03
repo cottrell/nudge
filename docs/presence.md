@@ -13,3 +13,9 @@ aiswarm presence local global                 # follow global presence (default)
 aiswarm presence global in|out|auto           # set or reset global presence
 aiswarm presence in --for 2h                  # temporary override with auto-expiry
 ```
+
+The status line includes how long the effective state has lasted. Pinned states
+store their change time in the existing presence file; auto states use the most
+recent attached tmux client activity. No transition history is kept, so there
+are no historical IN/OUT statistics. Existing pinned files without a timestamp
+show the state without a duration until it is set again.
