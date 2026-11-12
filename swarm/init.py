@@ -309,6 +309,19 @@ windows:
 {panes_block}"""
 
 
+def write_gitignore_entry(path: Path, entry: str, dry_run: bool = False) -> None:
+    lines = path.read_text().splitlines() if path.exists() else []
+    if entry in (line.strip() for line in lines):
+        print(f"exists: {entry} in {path}")
+        return
+    if dry_run:
+        print(f"would add {entry} to {path}")
+        return
+    lines.append(entry)
+    path.write_text("\n".join(lines) + "\n")
+    print(f"added {entry} to {path}")
+
+
 def init(
     name: str,
     root: str | Path = ".",
@@ -352,6 +365,7 @@ def init(
     write_agents_block(agents_path, name, dry_run=dry_run)
 
     if not agents_only:
+        write_gitignore_entry(root_path / ".gitignore", ".aiswarm/session-ids.json", dry_run=dry_run)
         print()
         print("Next (config is discovered from .aiswarm/config.yaml):")
         print("  aiswarm start -D")

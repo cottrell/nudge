@@ -201,7 +201,7 @@ def test_swarm_init_creates_config_prompts_and_agents_block(tmp_path: Path):
     assert (tmp_path / ".aiswarm" / "config.yaml").exists()
     assert (tmp_path / ".aiswarm" / "prompts" / "worker_long.md").exists()
     assert (tmp_path / ".aiswarm" / "prompts" / "worker_short.txt").exists()
-    assert not (tmp_path / ".gitignore").exists()  # init does not gitignore harness
+    assert ".aiswarm/session-ids.json" in (tmp_path / ".gitignore").read_text()
     agents = (tmp_path / "AGENTS.md").read_text()
     assert swarm_init.BLOCK_START in agents
     assert swarm_init.BLOCK_END in agents
@@ -600,6 +600,14 @@ def test_swarm_init_does_not_duplicate_agents_block(tmp_path: Path):
     assert text.count(swarm_init.BLOCK_START) == 1
     assert "custom" not in text  # legacy section replaced by managed block
     assert "# Existing" in text
+
+
+def test_swarm_init_adds_session_ids_gitignore_once(tmp_path: Path):
+    (tmp_path / ".gitignore").write_text("*.log")
+    swarm_init.init("demo", tmp_path)
+    swarm_init.init("demo", tmp_path)
+    lines = (tmp_path / ".gitignore").read_text().splitlines()
+    assert lines == ["*.log", ".aiswarm/session-ids.json"]
 
 
 def test_swarm_init_agents_only(tmp_path: Path, capsys):
