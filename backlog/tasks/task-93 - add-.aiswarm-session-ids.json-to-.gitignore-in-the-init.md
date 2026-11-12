@@ -16,6 +16,20 @@ dependencies: []
 aiswarm init ... should do the .gitignore as well
 <!-- SECTION:DESCRIPTION:END -->
 
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [x] #1 aiswarm init adds .aiswarm/session-ids.json to project .gitignore
+<!-- AC:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Add write_gitignore_entry() in swarm/init.py
+2. Call it from init() when not agents_only
+3. Idempotent: skip if line already present
+4. Tests: once-only test; flip old no-gitignore assertion
+<!-- SECTION:PLAN:END -->
+
 ## Final Summary
 
 <!-- SECTION:FINAL_SUMMARY:BEGIN -->
