@@ -30,6 +30,7 @@ are solving a related but different problem.
 | **[herdr](https://github.com/herdrdev/herdr)** | own mux (Rust) | PTY server for agent panes: semantic status, CLI/socket, SSH machines | Replaces tmux; no idle log, babysit, or backlog dispatch |
 | **[tmux-ide](https://github.com/wavyrai/tmux-ide)** | real tmux | `ide.yml` layouts, agent-team templates | Layout/IDE templates; lighter orchestration loop |
 | **[cmux](https://github.com/manaflow-ai/cmux)** | macOS terminal | Agent-native terminal (panes/splits), not a thin tmux wrapper | Different substrate; often compared in the same “fleet” conversation |
+| **[Hermes Agent](https://github.com/NousResearch/hermes-agent)** | own agent harness | Nous Research agent with subagents, Kanban board, cron, chat gateway | Runs its own agents; nudge drives official CLIs |
 | **Claude Code Agent Teams** | native / tmux panes | Vendor multi-agent teams (`teammateMode`) | Claude-only product feature, not multi-provider harness |
 
 ### Closest peers (detail)
@@ -188,6 +189,36 @@ its panes, so it is a poor inner layer under an `aiswarm` grid.
 | **Shape** | Flat YAML panes + roles via prompts/config | Explicit feudal role tree |
 | **Core job** | Idle-gated swarm + backlog claim | Hierarchical parallel army |
 | **When to prefer** | Declarative grid you start/stop as a unit | Role-based multi-agent theater in tmux |
+
+#### [Hermes Agent](https://github.com/NousResearch/hermes-agent)
+
+Nous Research's **agent harness**, not a tmux layer. Its default workers are
+Hermes agents. It has a single-host SQLite
+[Kanban board](https://hermes-agent.nousresearch.com/docs/user-guide/features/kanban)
+(heartbeats, reclaim, retries), cron, and a
+[gateway](https://hermes-agent.nousresearch.com/docs/user-guide/messaging) that
+runs a bot inside existing chat apps. From docs only (November 2026); not
+installed or tested here.
+
+External CLIs: Kanban
+[worker lanes](https://hermes-agent.nousresearch.com/docs/user-guide/features/kanban-worker-lanes)
+for them are not yet a supported path. There are third-party plugins, a
+tmux-based Claude Code skill, and an opt-in beta Codex app-server runtime.
+
+Models: Hermes needs one for its own agent. Using a Claude subscription login
+as that model is token reuse by a third-party harness, which nudge's design rules
+out; check current provider terms.
+
+| | **nudge** | **Hermes** |
+| --- | --- | --- |
+| **Core job** | Keep a grid of official CLIs moving | Be the agent, and orchestrate its own |
+| **Work queue** | Backlog.md claim onto a free pane | Built-in Kanban |
+| **Remote** | SSH, `aiswarm send` | Chat apps via gateway |
+| **When to prefer** | Using subscription CLIs you can sit in | Chat control or unattended pipelines |
+
+Possible use alongside: Hermes outside the swarm, calling `aiswarm send`,
+`capture`, and `presence` (untested). Worth comparing with chase/healthcheck:
+its reclaim, retry budgets, and check on false completion claims.
 
 ### Other related tools
 
