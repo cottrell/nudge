@@ -4,7 +4,7 @@
 #
 # Only commands that were already in swarm configs. No guessed flags.
 
-"codex:heavy": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6-sol
+"codex:heavy": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6.2-sol
 "codex:medium": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6-luna -c model_reasoning_effort=medium
 "codex:light": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6-luna -c model_reasoning_effort=low
 
@@ -17,9 +17,9 @@
 # No -m. grok models does not list grok-build. The CLI default is the model in use.
 "grok:heavy": grok --always-approve
 
-"antigravity:heavy": agy --dangerously-skip-permissions --model gemini-3.8-flash-high
-"antigravity:medium": agy --dangerously-skip-permissions --model gemini-3.8-flash-medium
-"antigravity:light": agy --dangerously-skip-permissions --model gemini-3.8-flash-low
+"antigravity:heavy": agy --dangerously-skip-permissions --model gemini-4-neon-high
+"antigravity:medium": agy --dangerously-skip-permissions --model gemini-4-neon-medium
+"antigravity:light": agy --dangerously-skip-permissions --model gemini-4-neon-low
 
 # aider = BYO-key models (see docs/models.md). Keys come from ~/.cred/ai.sh via --env-file.
 # Model ids are litellm names; groq/* verified with aider --list-models, others unverified.
