@@ -18,6 +18,12 @@ test: test-c test-swarm
 install-aiswarm:
 	uv tool install --editable . --force
 
+install-quota-timer:
+	bash mk/install-quota-timer.sh install
+
+uninstall-quota-timer:
+	bash mk/install-quota-timer.sh uninstall
+
 capture:
 	@test -n "$(AGENT)" || (echo "Usage: make capture AGENT=<claude|codex|copilot|gemini|vibe|qwen|antigravity|grok> [DUR=60]"; exit 1)
 	./capture_fixture.sh $(AGENT) $${DUR:-60}

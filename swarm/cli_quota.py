@@ -11,8 +11,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
+import json
+import sqlite3
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 # Add swarm to path
@@ -81,6 +85,70 @@ def cmd_forecast(providers: list[str], db_path: Path) -> None:
     print(report)
 
 
+def cmd_list(
+    providers: list[str],
+    db_path: Path,
+    limit: int = 50,
+    hours: float | None = None,
+    as_json: bool = False,
+    as_csv: bool = False,
+) -> None:
+    """Dump recorded quota history from SQLite."""
+    if not db_path.exists():
+        print(f"No history DB at {db_path}. Run 'aiswarm-quota sample' first.", file=sys.stderr)
+        return
+
+    clauses: list[str] = []
+    params: list[object] = []
+    if providers:
+        placeholders = ",".join("?" for _ in providers)
+        clauses.append(f"provider IN ({placeholders})")
+        params.extend(providers)
+    if hours is not None:
+        clauses.append("sampled_at >= ?")
+        params.append(int(time.time() - hours * 3600))
+
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    sql = (
+        f"SELECT sampled_at, provider, quota_label, pct_remaining, reset_iso "
+        f"FROM quota_samples {where} ORDER BY sampled_at DESC, provider, quota_label"
+    )
+    if limit > 0:
+        sql += " LIMIT ?"
+        params.append(limit)
+
+    with sqlite3.connect(str(db_path)) as conn:
+        rows = list(reversed(conn.execute(sql, params).fetchall()))
+
+    if as_json:
+        for ts, prov, label, pct, reset_iso in rows:
+            print(json.dumps({
+                "sampled_at": ts,
+                "sampled_at_iso": datetime.fromtimestamp(ts).isoformat(timespec="seconds"),
+                "provider": prov,
+                "quota_label": label,
+                "pct_remaining": pct,
+                "reset_iso": reset_iso or "",
+            }))
+        return
+
+    if as_csv:
+        writer = csv.writer(sys.stdout)
+        writer.writerow(["sampled_at", "sampled_at_iso", "provider", "quota_label", "pct_remaining", "reset_iso"])
+        for ts, prov, label, pct, reset_iso in rows:
+            writer.writerow([ts, datetime.fromtimestamp(ts).isoformat(timespec="seconds"), prov, label, pct, reset_iso or ""])
+        return
+
+    if not rows:
+        print("No matching quota samples.")
+        return
+
+    print(f"{'TIME':19}  {'PROVIDER':8}  {'QUOTA':24}  {'REM%':6}  RESET")
+    for ts, prov, label, pct, reset_iso in rows:
+        ts_str = datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M:%S")
+        print(f"{ts_str:19}  {prov:8}  {label:24}  {pct:5.1f}%  {reset_iso or ''}")
+
+
 def cmd_watch(providers: list[str], db_path: Path, interval: int = 300) -> None:
     """Continuously monitor quotas."""
     print(f"Watching quotas ({', '.join(providers)}) every {interval}s -> {db_path} (Ctrl+C to exit)...\n")
@@ -119,6 +187,23 @@ def main() -> None:
     subparsers.add_parser("status", parents=[common], help="Show current quota status")
     subparsers.add_parser("forecast", parents=[common], help="Show EMA-based exhaustion forecast")
 
+    list_parser = subparsers.add_parser(
+        "list",
+        aliases=["cat"],
+        parents=[common],
+        help="List recorded quota samples from the history DB",
+    )
+    list_parser.add_argument(
+        "-n", "--limit", type=int, default=50,
+        help="Max rows to show (0 for all, default: 50)",
+    )
+    list_parser.add_argument(
+        "--hours", type=float, default=None,
+        help="Only show samples from the last N hours",
+    )
+    list_parser.add_argument("--json", action="store_true", help="Output JSONL")
+    list_parser.add_argument("--csv", action="store_true", help="Output CSV")
+
     watch_parser = subparsers.add_parser(
         "watch",
         parents=[common],
@@ -139,6 +224,8 @@ def main() -> None:
         cmd_status(providers)
     elif args.cmd == "forecast":
         cmd_forecast(providers, db_path)
+    elif args.cmd in ("list", "cat"):
+        cmd_list(providers, db_path, limit=args.limit, hours=args.hours, as_json=args.json, as_csv=args.csv)
     elif args.cmd == "watch":
         cmd_watch(providers, db_path, args.interval)
     else:
