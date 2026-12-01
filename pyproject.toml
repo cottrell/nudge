@@ -13,6 +13,7 @@ dependencies = [
 
 [project.scripts]
 aiswarm = "swarm.cli:main"
+aiswarm-quota = "swarm.cli_quota:main"
 
 [tool.setuptools]
 packages = ["swarm"]
