@@ -60,8 +60,11 @@ def cmd_status(providers: list[str]) -> None:
             reset_ts = limit.get("reset_ts", 0)
 
             if reset_ts > int(time.time()):
-                from datetime import datetime
-                reset_display = datetime.fromtimestamp(reset_ts).strftime("%H:%M")
+                dt = datetime.fromtimestamp(reset_ts)
+                if dt.date() == datetime.now().date():
+                    reset_display = dt.strftime("%H:%M")
+                else:
+                    reset_display = dt.strftime("%Y-%m-%d %H:%M")
             else:
                 reset_display = reset or "unknown"
 
