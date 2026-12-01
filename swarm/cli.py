@@ -594,7 +594,7 @@ def build_parser() -> argparse.ArgumentParser:
     quota_p.add_argument("-i", "--interval", type=float, default=2.0, help="Watch refresh interval in seconds")
 
     quota_debug_p = sub.add_parser("quota-debug", aliases=["quota_debug"], help="Show raw and parsed usage details for a chosen agent")
-    quota_debug_p.add_argument("agent", choices=["claude", "codex", "agy"], help="Agent to debug")
+    quota_debug_p.add_argument("agent", choices=["claude", "codex", "agy", "grok"], help="Agent to debug")
     quota_debug_p.add_argument("--ttl", type=int, default=120, help="Cache TTL in seconds")
     quota_debug_p.add_argument("--force", action="store_true", help="Force refresh")
 
@@ -938,7 +938,7 @@ def main(argv: list[str] | None = None) -> int:
             import time
             # Optional config: only limit agents when path/env/default is available.
             cfg_explicit = getattr(args, "config_file", None) or getattr(args, "config", None)
-            agents = ["claude", "codex", "agy"]
+            agents = ["claude", "codex", "agy", "grok"]
             if cfg_explicit:
                 cfg = load_config(cfg_explicit)
                 agents = get_agents_from_config(cfg)
@@ -949,9 +949,9 @@ def main(argv: list[str] | None = None) -> int:
                 except FileNotFoundError:
                     pass
             agents = [QUOTA_AGENT_MAP.get(a, a) for a in agents]
-            agents = [a for a in agents if a in {"claude", "codex", "agy"}]
+            agents = [a for a in agents if a in {"claude", "codex", "agy", "grok"}]
             if not agents:
-                print("No supported quota agents (claude, codex, agy) found.")
+                print("No supported quota agents (claude, codex, agy, grok) found.")
                 return 0
 
             def render_all_quotas():

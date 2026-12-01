@@ -1963,6 +1963,62 @@ def parse_agy_usage(text: str) -> dict:
     return res
 
 
+_GROK_LIMIT_RE = re.compile(r"^([A-Za-z0-9 ]+?)\s+limit(?:\s*\(([^)]+)\))?$", re.IGNORECASE)
+_GROK_BAR_PCT_RE = re.compile(r"[█▓▒░]+\s+(\d+(?:\.\d+)?)%")
+_GROK_RESET_RE = re.compile(r"Resets:\s*(.+)$", re.IGNORECASE)
+
+
+def parse_grok_usage(text: str) -> dict:
+    """Parse raw Grok /usage modal text into a structured dictionary.
+
+    Grok's bar displays % USED (confirmed by the footer 'Weekly limit left: X%'),
+    so we normalize to % remaining (100 - used) to match claude/codex/agy.
+    """
+    res: dict = {"limits": []}
+    current: dict | None = None
+
+    def close_current() -> None:
+        nonlocal current
+        if current is not None and current.pop("_seen_pct", False):
+            reset_ts = _parse_reset_ts(current["reset"]) or 0
+            current["reset_ts"] = reset_ts
+            current["reset_iso"] = _ts_to_iso(reset_ts)
+            res["limits"].append(current)
+        current = None
+
+    for raw_line in text.splitlines():
+        # Strip box-drawing borders (│ ... │) and whitespace
+        line = raw_line.strip().strip("│").strip()
+        if not line:
+            continue
+
+        m = _GROK_LIMIT_RE.match(line)
+        if m:
+            close_current()
+            label = re.sub(r"[^a-z0-9]+", "_", m.group(1).strip().lower()).strip("_") or "limit"
+            if m.group(2) and "plan" not in res:
+                res["plan"] = m.group(2).strip()
+            current = {"label": label, "pct": 0, "reset": "", "_seen_pct": False}
+            continue
+
+        if current is None:
+            continue
+
+        bar_m = _GROK_BAR_PCT_RE.search(line)
+        if bar_m:
+            used_pct = int(round(float(bar_m.group(1))))
+            current["pct"] = max(0, min(100, 100 - used_pct))
+            current["_seen_pct"] = True
+            continue
+
+        reset_m = _GROK_RESET_RE.search(line)
+        if reset_m:
+            current["reset"] = reset_m.group(1).strip()
+
+    close_current()
+    return res
+
+
 def parse_provider_usage(agent: str, text: str) -> dict:
     """Parse raw usage text into a structured dictionary specific to the agent."""
     if agent == "claude":
@@ -1971,11 +2027,13 @@ def parse_provider_usage(agent: str, text: str) -> dict:
         return parse_codex_usage(text)
     elif agent == "agy":
         return parse_agy_usage(text)
+    elif agent == "grok":
+        return parse_grok_usage(text)
     return {"limits": []}
 
 
 def _usage_session_name(agent: str, pid: int) -> str:
-    if agent not in {"claude", "codex", "agy"} or pid <= 0:
+    if agent not in {"claude", "codex", "agy", "grok"} or pid <= 0:
         raise ValueError("invalid temporary usage session")
     return f"{agent}-usage-{pid}"
 

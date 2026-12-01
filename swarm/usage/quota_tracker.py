@@ -26,7 +26,7 @@ DEFAULT_DB_PATH = Path(
     or (Path.home() / ".local" / "share" / "aiswarm" / "quota-history.db")
 )
 DB_PATH = DEFAULT_DB_PATH
-DEFAULT_PROVIDERS = ("claude", "codex", "agy")
+DEFAULT_PROVIDERS = ("claude", "codex", "agy", "grok")
 EMA_ALPHA = 0.30  # Exponential moving average factor (30% weight on new sample, 70% on history)
 
 
