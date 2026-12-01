@@ -20,7 +20,7 @@ if [ -z "$BIN" ]; then
   exit 1
 fi
 
-INTERVAL="${QUOTA_INTERVAL:-5min}"
+INTERVAL="${QUOTA_INTERVAL:-30min}"
 PROVIDERS_ARG=""
 if [ -n "${QUOTA_PROVIDERS:-}" ]; then
   PROVIDERS_ARG=" --providers $QUOTA_PROVIDERS"
