@@ -1706,12 +1706,13 @@ def _parse_reset_ts(s: str) -> int | None:
     if m:
         hour, minute, day, mon = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
         for yr in (now.year, now.year + 1):
-            try:
-                dt = datetime.strptime(f"{day} {mon} {yr} {hour}:{minute}", "%d %b %Y %H:%M")
-                if dt.timestamp() > now.timestamp():
-                    return int(dt.timestamp())
-            except ValueError:
-                pass
+            for fmt in ("%d %b %Y %H:%M", "%d %B %Y %H:%M"):
+                try:
+                    dt = datetime.strptime(f"{day} {mon} {yr} {hour}:{minute}", fmt)
+                    if dt.timestamp() > now.timestamp():
+                        return int(dt.timestamp())
+                except ValueError:
+                    pass
 
     # "Apr 5, 1pm" or "Apr 5, 1:30pm" or "Apr 5, 13:00"
     m = re.match(r'(\w+)\s+(\d{1,2}),?\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?', s, re.IGNORECASE)
@@ -1724,12 +1725,13 @@ def _parse_reset_ts(s: str) -> int | None:
         elif ampm == 'am' and hour == 12:
             hour = 0
         for yr in (now.year, now.year + 1):
-            try:
-                dt = datetime.strptime(f"{day} {mon} {yr} {hour}:{minute}", "%d %b %Y %H:%M")
-                if dt.timestamp() > now.timestamp():
-                    return int(dt.timestamp())
-            except ValueError:
-                pass
+            for fmt in ("%d %b %Y %H:%M", "%d %B %Y %H:%M"):
+                try:
+                    dt = datetime.strptime(f"{day} {mon} {yr} {hour}:{minute}", fmt)
+                    if dt.timestamp() > now.timestamp():
+                        return int(dt.timestamp())
+                except ValueError:
+                    pass
 
     # Just a time: "3:39pm" or "15:39" or "03:39 am"
     m = re.match(r'^(\d{1,2}):(\d{2})\s*(am|pm)?$', s, re.IGNORECASE)
@@ -1745,12 +1747,13 @@ def _parse_reset_ts(s: str) -> int | None:
             dt += timedelta(days=1)
         return int(dt.timestamp())
 
-    # relative duration: "24h 44m" or "2h 14m" or "in 2h 14m"
-    m = re.search(r'(?:in\s+)?(?:(\d+)h)?\s*(?:(\d+)m)?', s, re.IGNORECASE)
-    if m and (m.group(1) or m.group(2)):
-        h = int(m.group(1) or 0)
-        m_val = int(m.group(2) or 0)
-        return int((now + timedelta(hours=h, minutes=m_val)).timestamp())
+    # relative duration: "in 6d 19h 39m", "24h 44m", "2h 14m", "in 39m"
+    m = re.search(r'(?:in\s+)?(?:(\d+)d)?\s*(?:(\d+)h)?\s*(?:(\d+)m)?', s, re.IGNORECASE)
+    if m and (m.group(1) or m.group(2) or m.group(3)):
+        d = int(m.group(1) or 0)
+        h = int(m.group(2) or 0)
+        m_val = int(m.group(3) or 0)
+        return int((now + timedelta(days=d, hours=h, minutes=m_val)).timestamp())
 
     return None
 
