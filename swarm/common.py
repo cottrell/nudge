@@ -1701,10 +1701,16 @@ def _parse_reset_ts(s: str) -> int | None:
     # strip timezone hint "(Europe/London)" etc — we work in local time
     s = re.sub(r'\s*\([^)]*\)', '', s).strip()
 
-    # "02:49 on 31 Mar" or "07:37 on 3 Apr"
-    m = re.match(r'(\d{1,2}):(\d{2})\s+on\s+(\d{1,2})\s+(\w+)', s)
+    # "02:49 on 31 Mar", "07:37 on 3 Apr", "10:31 AM on 7 Dec"
+    m = re.match(r'(\d{1,2}):(\d{2})\s*(am|pm)?\s+on\s+(\d{1,2})\s+(\w+)', s, re.IGNORECASE)
     if m:
-        hour, minute, day, mon = int(m.group(1)), int(m.group(2)), int(m.group(3)), m.group(4)
+        hour, minute = int(m.group(1)), int(m.group(2))
+        ampm = (m.group(3) or '').lower()
+        if ampm == 'pm' and hour != 12:
+            hour += 12
+        elif ampm == 'am' and hour == 12:
+            hour = 0
+        day, mon = int(m.group(4)), m.group(5)
         for yr in (now.year, now.year + 1):
             for fmt in ("%d %b %Y %H:%M", "%d %B %Y %H:%M"):
                 try:
@@ -1853,16 +1859,21 @@ def parse_codex_usage(text: str) -> dict:
         elif "Session:" in line:
             res["session_id"] = line.split("Session:", 1)[1].strip().rstrip('│').strip()
 
-    for line in text.splitlines():
+    lines = text.splitlines()
+    for i, line in enumerate(lines):
         lim_m = re.search(
-            r'(\w+)\s+limit:\s*(?:\[[^\]]*\])?\s*(\d+)%\s+left\s*\((?:resets\s+)?([^\)]+)\)',
+            r'(\w+)\s+limit:\s*(?:\[[^\]]*\])?\s*(\d+)%\s+left(?:\s*\((?:resets\s+)?([^\)]+)\))?',
             line,
             re.IGNORECASE
         )
         if lim_m:
             label = lim_m.group(1).lower()
             pct = int(lim_m.group(2))
-            reset = lim_m.group(3).strip()
+            reset = (lim_m.group(3) or "").strip()
+            if not reset and i + 1 < len(lines):
+                next_m = re.search(r'\((?:resets\s+)?([^\)]+)\)', lines[i + 1], re.IGNORECASE)
+                if next_m:
+                    reset = next_m.group(1).strip()
             reset_ts = _parse_reset_ts(reset) or 0
             res["limits"].append({
                 "label": label,
