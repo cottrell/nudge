@@ -7,6 +7,7 @@ using exponential moving average (EMA) for consumption rate estimation.
 """
 from __future__ import annotations
 
+import os
 import sqlite3 as _sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -17,11 +18,28 @@ import time
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from common import get_cached_provider_usage, parse_provider_usage
+from common import QUOTA_AGENT_MAP, get_cached_provider_usage, parse_provider_usage
 
 
-DB_PATH = Path("/tmp/nudge-quota-history.db")
+DEFAULT_DB_PATH = Path(
+    os.environ.get("AISWARM_QUOTA_DB")
+    or (Path.home() / ".local" / "share" / "aiswarm" / "quota-history.db")
+)
+DB_PATH = DEFAULT_DB_PATH
+DEFAULT_PROVIDERS = ("claude", "codex", "agy")
 EMA_ALPHA = 0.30  # Exponential moving average factor (30% weight on new sample, 70% on history)
+
+
+def parse_providers(raw: str | None) -> list[str]:
+    """Parse a comma-separated provider list; empty/None returns DEFAULT_PROVIDERS."""
+    if not raw:
+        return list(DEFAULT_PROVIDERS)
+    out: list[str] = []
+    for part in raw.split(","):
+        p = QUOTA_AGENT_MAP.get(part.strip().lower(), part.strip().lower())
+        if p and p not in out:
+            out.append(p)
+    return out or list(DEFAULT_PROVIDERS)
 
 
 @dataclass
@@ -49,10 +67,11 @@ class QuotaForecast:
     sampled_at_iso: str
 
 
-def init_quota_db() -> Path:
+def init_quota_db(db_path: Path | None = None) -> Path:
     """Initialize the quota history database."""
-    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with _sqlite3.connect(str(DB_PATH)) as conn:
+    target = Path(db_path) if db_path is not None else DB_PATH
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with _sqlite3.connect(str(target)) as conn:
         conn.execute("PRAGMA journal_mode=WAL")
         conn.execute("""
             CREATE TABLE IF NOT EXISTS quota_samples (
@@ -69,12 +88,13 @@ def init_quota_db() -> Path:
             CREATE INDEX IF NOT EXISTS idx_provider_label_time
             ON quota_samples(provider, quota_label, sampled_at)
         """)
-    return DB_PATH
+    return target
 
 
-def record_quota_sample(sample: QuotaSample) -> None:
+def record_quota_sample(sample: QuotaSample, db_path: Path | None = None) -> None:
     """Store a quota observation in the database."""
-    with _sqlite3.connect(str(DB_PATH)) as conn:
+    target = Path(db_path) if db_path is not None else DB_PATH
+    with _sqlite3.connect(str(target)) as conn:
         conn.execute(
             """INSERT INTO quota_samples
                (provider, quota_label, pct_remaining, reset_ts, reset_iso, sampled_at)
@@ -84,10 +104,16 @@ def record_quota_sample(sample: QuotaSample) -> None:
         )
 
 
-def get_recent_samples(provider: str, quota_label: str, hours: int = 24) -> list[QuotaSample]:
+def get_recent_samples(
+    provider: str,
+    quota_label: str,
+    hours: int = 24,
+    db_path: Path | None = None,
+) -> list[QuotaSample]:
     """Get the last N hours of samples for a quota."""
+    target = Path(db_path) if db_path is not None else DB_PATH
     cutoff = int(time.time()) - (hours * 3600)
-    with _sqlite3.connect(str(DB_PATH)) as conn:
+    with _sqlite3.connect(str(target)) as conn:
         cur = conn.execute(
             """SELECT provider, quota_label, pct_remaining, reset_ts, reset_iso, sampled_at
                FROM quota_samples
@@ -158,7 +184,8 @@ def _infer_reset_time(quota_label: str, reset_ts: int) -> int:
 
 def forecast_quota_exhaustion(provider: str, quota_label: str,
                               current_pct: float, reset_ts: int,
-                              reset_iso: str) -> QuotaForecast:
+                              reset_iso: str,
+                              db_path: Path | None = None) -> QuotaForecast:
     """
     Forecast when a quota will be exhausted based on EMA consumption rate.
     """
@@ -167,7 +194,7 @@ def forecast_quota_exhaustion(provider: str, quota_label: str,
     hours_until_reset = max(0, (reset_ts - now) / 3600.0)
 
     # Fetch recent samples to compute consumption rate
-    samples = get_recent_samples(provider, quota_label, hours=24)
+    samples = get_recent_samples(provider, quota_label, hours=24, db_path=db_path)
     consumption_rate = compute_ema_rate(samples) or 0.0
 
     hours_until_exhausted = None
@@ -195,19 +222,26 @@ def forecast_quota_exhaustion(provider: str, quota_label: str,
     )
 
 
-def sample_all_providers(force_refresh: bool = False) -> dict:
+def sample_all_providers(
+    force_refresh: bool = False,
+    providers: list[str] | None = None,
+    db_path: Path | None = None,
+) -> dict:
     """
-    Poll all available providers for current quota state and record samples.
+    Poll available providers for current quota state and record samples.
     Returns a dict of {provider: {quota_label: forecast}}.
     """
-    init_quota_db()
+    init_quota_db(db_path=db_path)
 
-    providers_to_check = ["claude", "codex", "agy"]
+    providers_to_check = list(providers) if providers is not None else list(DEFAULT_PROVIDERS)
     results = {}
     now = int(time.time())
 
     for provider in providers_to_check:
-        usage_data = get_cached_provider_usage(provider, force=force_refresh)
+        try:
+            usage_data = get_cached_provider_usage(provider, force=force_refresh)
+        except Exception:
+            continue
         if "error" in usage_data and "raw_text" not in usage_data:
             continue
 
@@ -229,10 +263,10 @@ def sample_all_providers(force_refresh: bool = False) -> dict:
                 reset_iso=reset,
                 sampled_at=now
             )
-            record_quota_sample(sample)
+            record_quota_sample(sample, db_path=db_path)
 
             # Forecast exhaustion
-            forecast = forecast_quota_exhaustion(provider, label, pct, reset_ts, reset)
+            forecast = forecast_quota_exhaustion(provider, label, pct, reset_ts, reset, db_path=db_path)
             forecasts[label] = forecast
 
         if forecasts:
