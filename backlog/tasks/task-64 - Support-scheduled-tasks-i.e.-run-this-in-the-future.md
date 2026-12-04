@@ -3,8 +3,8 @@ id: TASK-64
 title: Schedule backlog tasks (not-before ready filter in tasks dispatcher)
 status: To Do
 assignee: []
-created_date: '2026-08-07 09:35'
-updated_date: '2026-10-02 09:44'
+created_date: '2026-08-07T09:35:00Z'
+updated_date: '2026-12-04T11:55:05Z'
 labels:
   - parked
 dependencies: []
@@ -33,4 +33,6 @@ Scheduling is a ready-filter in the tasks dispatcher, not a babysit feature. A t
 2026-10-02: Parked. Backlog has no custom fields (dueDate is date-only deadline). Revisit if Backlog gains a start-time/custom field, or decide on a label convention. Scheduled messages are tracked separately (see send --at task).
 
 Scope: this is about scheduling BACKLOG TASKS in the 'aiswarm tasks' dispatcher. It is NOT the comms-message scheduler: that is TASK-82 (aiswarm send --at), done. Use TASK-82 for timed reminders/nudges; use this only for deferring real backlog work. Reference: TASK-82.
+
+2026-12-04: Still parked. In practice, 'aiswarm send --at <time> any "work on TASK-123"' (TASK-82, done) already covers scheduling work on a backlog task. Only build native not-before filtering in 'aiswarm tasks' if Backlog.md adds a start-time field or a label-based dispatcher gate is genuinely needed.
 <!-- SECTION:NOTES:END -->
