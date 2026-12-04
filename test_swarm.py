@@ -209,13 +209,14 @@ def test_swarm_init_creates_config_prompts_and_agents_block(tmp_path: Path):
     assert "`/tmp/nudge-swarm/demo/runtime.json`" in agents
     assert "self-awareness" not in agents
     assert "aiswarm this" in agents
-    assert "Swarm CLI: `aiswarm`" in agents
+    assert "`aiswarm`" in agents
     assert "aiswarm instructions overview" in agents
+    assert "skip in non-swarm sessions" in agents
     assert ".aiswarm/config.yaml" in agents
-    assert "Do NOT raw `tmux send-keys`" in agents
+    assert "tmux send-keys" in agents
     assert "`aiswarm capture`" in agents
     assert "`aiswarm wait`" in agents
-    assert "TUI findings are not done" in agents
+    assert len(swarm_init.agent_block("demo").splitlines()) <= 10
 
 
 def test_swarm_init_force_overwrites_existing_files(tmp_path: Path):
