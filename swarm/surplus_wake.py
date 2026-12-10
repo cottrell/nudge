@@ -1,0 +1,161 @@
+"""Wake idle panes with filler work when their provider's weekly quota will rot (TASK-95).
+
+Runs from session_worker. Idle agents cannot wake themselves, so this lives in nudge.
+Config (optional, top-level YAML):
+  surplus: {enabled: true, poll_secs: 600, cooldown_secs: 1800, lead_h: 5, util: 0.75, ping: true}
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+try:
+    from . import quota_surplus as qs
+    from .common import QUOTA_AGENT_MAP, get_pending_events, log_send, query_monitor_state
+except ImportError:
+    import quota_surplus as qs
+    from common import QUOTA_AGENT_MAP, get_pending_events, log_send, query_monitor_state
+
+DEFAULTS = {"enabled": True, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
+            "util": 0.75, "ping": True, "ttl": 1800}
+FILLER = [
+    "add or tighten tests for recently changed code",
+    "review the last ~10 commits for bugs; fix real ones",
+    "find doc drift (README/docs vs code) and fix it",
+    "find dead code or stale config and remove it",
+    "refresh graphify-out if the repo uses it, then look for one structural cleanup",
+]
+PING_DIR = Path(os.environ.get("AISWARM_SURPLUS_DIR") or Path.home() / ".local/share/aiswarm/surplus")
+
+
+def settings(cfg) -> dict:
+    out = dict(DEFAULTS)
+    try:
+        import yaml
+        raw = yaml.safe_load(Path(cfg.path).read_text()) or {}
+        if isinstance(raw.get("surplus"), dict):
+            out.update(raw["surplus"])
+    except Exception:
+        pass
+    return out
+
+
+def pane_family(agent: str, command: str) -> str | None:
+    """agy panes burn only their model family's quota; None = provider-level."""
+    if agent != "agy":
+        return None
+    low = (command or "").lower()
+    if "argon" in low:
+        return "argon"
+    return "claude_gpt" if ("claude" in low or "gpt" in low) else "gemini"
+
+
+def at_risk(results: list[qs.Surplus], agent: str, command: str) -> qs.Surplus | None:
+    fam = pane_family(agent, command)
+    for s in results:
+        if s.provider != agent or s.state not in ("RISK", "LOST"):
+            continue
+        if fam is None or s.family == fam:
+            return s
+    return None
+
+
+def filler_tasks(cfg) -> list[str]:
+    try:
+        from .tasksctl import _run_backlog
+    except ImportError:
+        from tasksctl import _run_backlog
+    try:
+        proc = _run_backlog(cfg, ["task", "list", "-s", "To Do", "-l", "filler", "--plain"])
+        return [ln.strip() for ln in proc.stdout.splitlines() if "TASK-" in ln][:5]
+    except Exception:
+        return []
+
+
+def build_prompt(s: qs.Surplus, tasks: list[str], seq: int) -> str:
+    when = time.strftime("%a %H:%M", time.localtime(s.weekly_reset_ts))
+    name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
+    head = (f"[quota surplus] {name} weekly quota is {s.state}: {s.weekly_left:.0f}% left, resets {when}, "
+            f"only ~{(s.ceiling_now or 0):.0f}% still burnable. Unused quota is wasted; spend it on useful work now.")
+    if tasks:
+        body = ("Pick one To Do backlog task labelled filler (set yourself as assignee + In Progress first so "
+                "others skip it):\n" + "\n".join(f"- {t}" for t in tasks))
+    else:
+        body = f"No filler tasks queued. Do this: {FILLER[seq % len(FILLER)]}."
+    tail = ("Keep changes small and safe, run tests, commit your own files. "
+            "Before going idle run `aiswarm quota surplus` again.")
+    return f"{head}\n{body}\n{tail}"
+
+
+def _ping_once(cfg, s: qs.Surplus) -> bool:
+    """One phone ping per provider/family per weekly cycle and state, across all swarms."""
+    PING_DIR.mkdir(parents=True, exist_ok=True)
+    key = PING_DIR / f"{s.provider}-{s.family}-{s.weekly_reset_ts}-{s.state}"
+    try:
+        fd = os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        return False
+    os.write(fd, json.dumps({"swarm": cfg.session_name, "ts": time.time()}).encode())
+    os.close(fd)
+    name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
+    msg = (f"{name} weekly quota {s.state}: {s.weekly_left:.0f}% left, resets "
+           f"{time.strftime('%a %H:%M', time.localtime(s.weekly_reset_ts))}. Waking idle panes.")
+    subprocess.run(["phone-ping", "-t", f"{cfg.session_name} surplus-wake", msg],
+                   check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    return True
+
+
+def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes: set[str] | None = None,
+         monitor=None, pending=None, send=None, ping=None) -> list[dict]:
+    """One pass. `state` persists in memory across calls: {'last_wake': {pane: ts}, 'seq': n}."""
+    now = now if now is not None else time.time()
+    st = settings(cfg)
+    if not st.get("enabled"):
+        return []
+    agents = {}
+    for p in cfg.panes:
+        a = QUOTA_AGENT_MAP.get(p.agent or "", p.agent or "")
+        if p.monitor and p.comms and a in qs.PAIRS:
+            agents[p.pane] = (a, p.command)
+    if not agents:
+        return []
+    knobs = qs.Knobs(float(st["lead_h"]), float(st["util"]))
+    if compute is None:
+        db = Path(os.environ.get("AISWARM_QUOTA_DB") or Path.home() / ".local/share/aiswarm/quota-history.db")
+        compute = lambda provs: qs.compute_all(provs, knobs, db, ttl=int(st["ttl"]))
+    results = compute(sorted({a for a, _ in agents.values()}))
+    monitor = monitor or (lambda pane: query_monitor_state(cfg.session_name, pane))
+    pending = pending or (lambda pane: bool(get_pending_events(cfg.session_name, pane)))
+    send = send or (lambda pane, msg: log_send(cfg.session_name, pane, msg, sender="surplus-wake",
+                                               meta={"surplus": True}))
+    ping = ping or (lambda s: _ping_once(cfg, s))
+    last = state.setdefault("last_wake", {})
+    busy = busy_panes or set()
+    tasks = None
+    actions = []
+    pinged = set()
+    for pane, (agent, command) in agents.items():
+        s = at_risk(results, agent, command)
+        if s is None:
+            continue
+        key = (s.provider, s.family)
+        if st.get("ping") and key not in pinged:
+            pinged.add(key)
+            ping(s)
+        if pane in busy or (pane in last and now - last[pane] < float(st["cooldown_secs"])):
+            continue
+        if pending(pane) or monitor(pane) != "idle":
+            continue
+        if tasks is None:
+            tasks = filler_tasks(cfg)
+        seq = state.get("seq", 0)
+        state["seq"] = seq + 1
+        msg = build_prompt(s, tasks, seq)
+        send(pane, msg)
+        last[pane] = now
+        actions.append({"pane": pane, "provider": s.provider, "family": s.family, "state": s.state})
+        print(f"surplus-wake {cfg.session_name}:{pane} {s.provider}/{s.family} {s.state}", flush=True)
+    return actions

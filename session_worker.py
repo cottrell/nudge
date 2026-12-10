@@ -55,6 +55,8 @@ def main() -> int:
     workers = {pane.pane: PaneWorker(cfg.session_name, pane.pane) for pane in cfg.panes}
     spec_cache = {}
     next_tasks = 0.0
+    next_surplus = time.time() + 60
+    surplus_state: dict = {}
     config_mtime = Path(cfg_path).stat().st_mtime
     print(f"session worker started: {cfg.session_name} panes={len(workers)}", flush=True)
     while True:
@@ -89,6 +91,16 @@ def main() -> int:
                 save_worker_state(cfg, next_tasks)
             except Exception as exc:
                 print(f"tasks heartbeat error: {exc}", flush=True)
+        if now >= next_surplus:
+            next_surplus = now + 600
+            try:
+                import surplus_wake
+                from tasksctl import load_state
+                next_surplus = now + float(surplus_wake.settings(cfg).get("poll_secs", 600))
+                busy = set((load_state(cfg).get("assignments") or {}).keys())
+                surplus_wake.tick(cfg, surplus_state, now, busy_panes=busy)
+            except Exception as exc:
+                print(f"surplus wake error: {exc}", flush=True)
         time.sleep(1)
 
 

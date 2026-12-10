@@ -578,7 +578,7 @@ def build_parser() -> argparse.ArgumentParser:
     avu_p.add_argument("-w", "--watch", action="store_true", help="Refresh the report in place until interrupted")
     avu_p.add_argument("-i", "--interval", type=float, default=30.0, help="Watch refresh interval in seconds (default: 30)")
 
-    quota_p = sub.add_parser("quota", help="Get cached/live provider account quotas")
+    quota_p = sub.add_parser("quota", help="Get cached/live provider account quotas; `quota surplus` = will weekly quota rot?")
     quota_p.add_argument("config", nargs="?", default=None, help=CONFIG_ARG_HELP + " (limits report to its agents when given)")
     quota_p.add_argument(
         "-c",
@@ -851,6 +851,13 @@ def _infer_sender(local_session: str | None = None) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if raw[:2] == ["quota", "surplus"]:
+        try:
+            from . import quota_surplus
+        except ImportError:
+            import quota_surplus
+        return quota_surplus.main(raw[2:])
     parser = build_parser()
     args = parser.parse_args(argv)
 

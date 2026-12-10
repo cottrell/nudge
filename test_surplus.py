@@ -1,0 +1,120 @@
+import csv
+import sys
+from datetime import datetime
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).parent
+sys.path.insert(0, str(ROOT / "swarm"))
+import quota_surplus as qs  # noqa: E402
+import surplus_wake as sw  # noqa: E402
+
+FIX = ROOT / "fixtures" / "quota_claude_2026-12-04_10.csv"
+
+
+def rows():
+    with FIX.open() as f:
+        return [(int(r["sampled_at"]), r["quota_label"], float(r["pct_remaining"]), int(r["reset_ts"]))
+                for r in csv.DictReader(f)]
+
+
+def ts(s):
+    return datetime.fromisoformat(s).timestamp()
+
+
+def test_learn_k_claude_close_to_measured():
+    k, used, window_h = qs.learn_k(rows(), "weekly", "session", now=ts("2026-12-10T23:00"))
+    assert used >= 2 and 10 <= k <= 15
+    assert abs(window_h - 5) < 0.1
+
+
+def test_learn_k_ignores_future_rows():
+    k, used, _ = qs.learn_k(rows(), "weekly", "session", now=ts("2026-12-05T00:00"))
+    assert k is None and used < 2
+
+
+def test_ceiling_counts_windows_to_reset():
+    now = ts("2026-12-10T00:00")
+    reset = now + 10 * 3600
+    # current window ends in 1h with 50% left, then 9h = 1.8 windows
+    c = qs.ceiling(now, 10.0, 5.0, 50.0, int(now + 3600), int(reset))
+    assert abs(c - (5 + 18)) < 1e-6
+    assert qs.ceiling(reset + 1, 10.0, 5.0, 50.0, 0, int(reset)) == 0
+
+
+def test_replay_dec_trips_risk_before_idle_and_lost_by_dec10_05():
+    out = [(t, s) for t, s in qs.replay(rows(), "claude", qs.Knobs()) if t >= ts("2026-12-08T00:00")]
+    first_risk = next(t for t, s in out if s.state in ("RISK", "LOST"))
+    first_lost = next(t for t, s in out if s.state == "LOST")
+    assert first_risk <= ts("2026-12-09T09:40")  # before the idle stretch began
+    assert first_lost <= ts("2026-12-10T05:30")
+    assert all(s.state == "OK" for t, s in out if t < ts("2026-12-09T00:00"))
+
+
+def test_no_short_window_never_lost():
+    lim = [{"label": "weekly", "pct": 99, "reset_ts": int(ts("2026-12-16T05:00"))}]
+    (s,) = qs.surplus_for("grok", lim, [], qs.Knobs(), now=ts("2026-12-15T20:00"))
+    assert s.state == "OK" and s.ceiling_now is None
+
+
+def test_agy_pairs_by_family():
+    now = ts("2026-12-10T00:00")
+    lim = [{"label": "gemini_weekly", "pct": 90, "reset_ts": int(now + 6 * 3600)},
+           {"label": "gemini_five_hour", "pct": 100, "reset_ts": 0},
+           {"label": "claude_gpt_weekly", "pct": 100, "reset_ts": 0}]
+    res = {s.family: s for s in qs.surplus_for("agy", lim, [], qs.Knobs(), now=now)}
+    assert res["gemini"].state == "LOST" and res["claude_gpt"].state == "UNKNOWN"
+
+
+def _cfg(tmp_path, panes, extra=""):
+    p = tmp_path / "c.yaml"
+    p.write_text("session_name: t\n" + extra)
+    return SimpleNamespace(path=p, session_name="t", panes=[
+        SimpleNamespace(pane=pn, agent=a, command=c, monitor=True, comms=True) for pn, a, c in panes])
+
+
+def _risk(provider="claude", family=None, state="RISK"):
+    return qs.Surplus(provider=provider, family=family or provider, state=state, weekly_left=60,
+                      ceiling_now=50, ceiling_lead=40, k=12.5, k_source="t", window_h=5,
+                      hours_to_reset=10, deadline_ts=0, weekly_reset_ts=int(ts("2026-12-11T05:00")))
+
+
+def test_tick_wakes_idle_once_and_pings_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
+    cfg = _cfg(tmp_path, [("0.0", "claude", "claude"), ("0.1", "claude", "claude"),
+                          ("0.2", "codex", "codex"), ("0.3", "claude", "claude")])
+    sent, pinged = [], []
+    kw = dict(compute=lambda provs: [_risk(), _risk("codex", state="OK")],
+              monitor=lambda p: "working" if p == "0.1" else "idle", pending=lambda p: False,
+              send=lambda p, m: sent.append((p, m)), ping=pinged.append, busy_panes={"0.3"})
+    state = {}
+    acts = sw.tick(cfg, state, 1000.0, **kw)
+    assert [a["pane"] for a in acts] == ["0.0"]
+    assert "quota surplus" in sent[0][1] and "commit" in sent[0][1]
+    assert len(pinged) == 1
+    assert sw.tick(cfg, state, 1500.0, **kw) == []  # cooldown
+    assert [a["pane"] for a in sw.tick(cfg, state, 1000.0 + 1801, **kw)] == ["0.0"]
+
+
+def test_tick_agy_family_and_disabled(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: ["TASK-1 - x"])
+    cfg = _cfg(tmp_path, [("0.0", "antigravity", "agy --model gemini-4"),
+                          ("0.1", "antigravity", "agy --model claude-opus")])
+    sent = []
+    kw = dict(compute=lambda provs: [_risk("agy", "gemini")], monitor=lambda p: "idle",
+              pending=lambda p: False, send=lambda p, m: sent.append((p, m)), ping=lambda s: None)
+    assert [a["pane"] for a in sw.tick(cfg, {}, 1000.0, **kw)] == ["0.0"]
+    assert "TASK-1" in sent[0][1]
+    off = _cfg(tmp_path, [("0.0", "claude", "claude")], "surplus:\n  enabled: false\n")
+    assert sw.tick(off, {}, 1000.0, **kw) == []
+
+
+def test_ping_once_per_episode(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "PING_DIR", tmp_path / "p")
+    calls = []
+    monkeypatch.setattr(sw.subprocess, "run", lambda *a, **k: calls.append(a))
+    cfg = SimpleNamespace(session_name="t")
+    assert sw._ping_once(cfg, _risk()) is True
+    assert sw._ping_once(cfg, _risk()) is False
+    assert sw._ping_once(cfg, _risk(state="LOST")) is True
+    assert len(calls) == 2 and "t surplus-wake" in calls[0][0]

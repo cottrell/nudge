@@ -24,3 +24,39 @@ babysit:
 ```
 
 The EMA is noisy when multiple swarms share the same provider quota. Each instance estimates its own consumption rate. Overestimation biases toward slower nudging, which is the safer direction when quota is shared.
+
+# Surplus mode: weekly quota rot (TASK-95)
+
+Problem: weekly quota expires unspent while panes sit idle. The short window (claude `session`, codex `5h`, agy `<family>_five_hour`) caps weekly burn per window, so there is a point of no return well before the weekly reset.
+
+`aiswarm quota surplus [provider ...] [--json]` reports per provider (agy: per family):
+
+- `weekly_left`: weekly % remaining.
+- `k`: weekly pts burned per full short window. Learned from `~/.local/share/aiswarm/quota-history.db` (last 21 days): samples grouped by (short reset, weekly reset); windows whose session dropped >= 30 pts count; `k = 100 * sum(d weekly) / sum(d session)`. Needs 2 windows, else `--default-k` (12.5, claude Dec 2026).
+- `ceiling_now`: weekly pts still burnable before reset = current window headroom + `k` per remaining window (last one pro rata).
+- `ceiling_lead`: same, if work only starts after `--lead` hours (default 5).
+- `deadline`: latest start time where `util * ceiling` still covers `weekly_left`.
+- `state`: `LOST` if `weekly_left > ceiling_now`; `RISK` if `weekly_left > util * ceiling_lead` (`--util` 0.75 = fraction of the ceiling a real swarm burns); else `OK`. No short window (grok) is never LOST. No weekly reset time = `UNKNOWN`.
+
+Exit code 3 if any RISK/LOST. Replaying Dec 4-10 claude history (`fixtures/quota_claude_2026-12-04_10.csv`, `test_surplus.py`): RISK Dec 9 08:10, LOST Dec 10 05:16.
+
+## Wake-up
+
+`session_worker.py` calls `swarm/surplus_wake.py` every `poll_secs`. For each pane whose provider (agy: model family) is RISK/LOST, and that is monitor-idle, has no pending log message, and holds no tasks assignment, it sends one surplus prompt per `cooldown_secs`. The prompt lists To Do backlog tasks labelled `filler`, else one item from a fixed list (tests, review recent commits, doc drift, dead code, graphify). Runs even when babysit and tasks are off.
+
+One `phone-ping` per provider/family, weekly cycle and state, deduped across swarms by files in `~/.local/share/aiswarm/surplus/`.
+
+```yaml
+surplus:            # top-level, all optional
+  enabled: true
+  poll_secs: 600
+  cooldown_secs: 1800
+  lead_h: 5
+  util: 0.75
+  ping: true
+  ttl: 1800         # quota cache TTL for probes
+```
+
+## quota-gate
+
+`quota-gate` (myhome `bin/`, outside this repo) tapers its reserve floor to 0 near each reset (weekly over 48h, short over 2.5h), allows a reduced rate down to `--min-frac` (0.5) of the required burn, and forces ALLOW when `aiswarm quota surplus <agent>` says RISK/LOST (`--no-surplus` to ignore).

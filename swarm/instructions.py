@@ -83,6 +83,7 @@ aiswarm stop                 # workers + session teardown
 - Do **not** attach/stream a peer pane. Snapshot: `aiswarm capture 0.2`. Block until idle: `aiswarm wait 0.2`.
 - Human presence: `aiswarm presence` (`IN` -> ask questions; `OUT` -> autonomous progress on routine authorized tasks, do not pause for trivial approvals; seek approval if material architecture/design decision requires it).
 - Done = backlog Done + notes/tasks/docs + ping. TUI findings ≠ done (`/clear` wipes them; the other pane waits).
+- Before going idle: `aiswarm quota surplus <your provider>`. `RISK`/`LOST` = weekly quota will rot: take a `filler` backlog task or other small useful work (tests, review recent commits, doc drift), commit it.
 - `session_worker.py` is one worker process per swarm session: it multiplexes comms for all panes,
   optional per-pane babysit prompts, and the tasks group. C `monitor-bin` remains per pane.
   `pane_worker.py` is only a compatibility entrypoint; `babysit.py` is no longer an entrypoint.
@@ -229,6 +230,7 @@ Pane:
 Usage:
   aiswarm presence [local|global]  Human availability state & overrides
   aiswarm quota                    Cached provider quotas
+  aiswarm quota surplus [prov]     Will weekly quota expire unspent? OK/RISK/LOST
   aiswarm quota-debug <agent>      Raw and parsed usage for one agent
   aiswarm av-usage                 Agentsview token usage
   aiswarm help                     Probed model commands for installed CLIs
