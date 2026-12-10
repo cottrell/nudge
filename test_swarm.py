@@ -125,7 +125,7 @@ def test_swarm_init_3x3_layout():
     aliases = common.load_model_aliases()
     assert "model_reasoning_effort=medium" in aliases["codex:medium"]
     assert "model_reasoning_effort=low" in aliases["codex:light"]
-    assert "gpt-6-sol" in aliases["codex:heavy"]
+    assert "gpt-6.2-sol" in aliases["codex:heavy"]
     assert "codex:solo" not in aliases
     assert aliases["grok:heavy"] == "grok --always-approve"
     assert "-m" not in aliases["grok:heavy"]
