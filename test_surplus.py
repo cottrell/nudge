@@ -23,23 +23,33 @@ def ts(s):
 
 
 def test_learn_k_claude_close_to_measured():
-    k, used, window_h = qs.learn_k(rows(), "weekly", "session", now=ts("2026-12-10T23:00"))
+    k, used = qs.learn_k(rows(), "weekly", "session", now=ts("2026-12-10T23:00"))
     assert used >= 2 and 10 <= k <= 15
-    assert abs(window_h - 5) < 0.1
 
 
 def test_learn_k_ignores_future_rows():
-    k, used, _ = qs.learn_k(rows(), "weekly", "session", now=ts("2026-12-05T00:00"))
+    k, used = qs.learn_k(rows(), "weekly", "session", now=ts("2026-12-05T00:00"))
     assert k is None and used < 2
 
 
 def test_ceiling_counts_windows_to_reset():
     now = ts("2026-12-10T00:00")
     reset = now + 10 * 3600
-    # current window ends in 1h with 50% left, then 9h = 1.8 windows
+    # current window ends in 1h with 50% left: time caps it at 1h/5h; then 9h = 1.8 windows
     c = qs.ceiling(now, 10.0, 5.0, 50.0, int(now + 3600), int(reset))
-    assert abs(c - (5 + 18)) < 1e-6
+    assert abs(c - (2 + 18)) < 1e-6
     assert qs.ceiling(reset + 1, 10.0, 5.0, 50.0, 0, int(reset)) == 0
+    # week ends in 1s: current window headroom is capped by time
+    assert qs.ceiling(now, 10.0, 5.0, 100.0, int(now + 3600), int(now + 1)) < 0.01
+
+
+def test_missing_short_limit():
+    now = ts("2026-12-10T00:00")
+    wk = {"label": "weekly", "pct": 50, "reset_ts": int(now + 3600)}
+    (c,) = qs.surplus_for("claude", [wk], [], qs.Knobs(), now=now)
+    assert c.state == "UNKNOWN"
+    (a,) = qs.surplus_for("agy", [dict(wk, label="argon_weekly")], [], qs.Knobs(), now=now)
+    assert a.state == "OK" and a.family == "argon"
 
 
 def test_replay_dec_trips_risk_before_idle_and_lost_by_dec10_05():
@@ -116,5 +126,18 @@ def test_ping_once_per_episode(tmp_path, monkeypatch):
     cfg = SimpleNamespace(session_name="t")
     assert sw._ping_once(cfg, _risk()) is True
     assert sw._ping_once(cfg, _risk()) is False
-    assert sw._ping_once(cfg, _risk(state="LOST")) is True
-    assert len(calls) == 2 and "t surplus-wake" in calls[0][0]
+    assert sw._ping_once(cfg, _risk(state="LOST")) is False  # same episode
+    drift = _risk(); drift.weekly_reset_ts += 42
+    assert sw._ping_once(cfg, drift) is False
+    assert len(calls) == 1 and "t surplus-wake" in calls[0][0]
+
+
+def test_ping_failure_does_not_block_wake(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: ["TASK-1 - a"])
+    cfg = _cfg(tmp_path, [("0.0", "claude", "claude"), ("0.1", "claude", "claude")])
+    sent = []
+    def boom(s): raise RuntimeError("x")
+    acts = sw.tick(cfg, {}, 1000.0, compute=lambda p: [_risk()], monitor=lambda p: "idle",
+                   pending=lambda p: False, send=lambda p, m: sent.append((p, m)), ping=boom)
+    assert len(acts) == 2
+    assert "TASK-1" in sent[0][1] and "TASK-1" not in sent[1][1]  # distinct filler per pane

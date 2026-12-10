@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -46,6 +47,16 @@ def tasks_enabled(cfg, now: float | None = None) -> bool:
     return is_group_enabled(cfg, now)
 
 
+def _surplus_tick(cfg, state: dict) -> None:
+    try:
+        import surplus_wake
+        from tasksctl import load_state
+        busy = set((load_state(cfg).get("assignments") or {}).keys())
+        surplus_wake.tick(cfg, state, busy_panes=busy)
+    except Exception as exc:
+        print(f"surplus wake error: {exc}", flush=True)
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print("usage: session_worker.py <swarm-yaml>", file=sys.stderr)
@@ -57,6 +68,7 @@ def main() -> int:
     next_tasks = 0.0
     next_surplus = time.time() + 60
     surplus_state: dict = {}
+    surplus_thread = None
     config_mtime = Path(cfg_path).stat().st_mtime
     print(f"session worker started: {cfg.session_name} panes={len(workers)}", flush=True)
     while True:
@@ -91,14 +103,14 @@ def main() -> int:
                 save_worker_state(cfg, next_tasks)
             except Exception as exc:
                 print(f"tasks heartbeat error: {exc}", flush=True)
-        if now >= next_surplus:
+        # Quota probes and phone-ping can block for tens of seconds: keep them off the pane loop.
+        if now >= next_surplus and not (surplus_thread and surplus_thread.is_alive()):
             next_surplus = now + 600
             try:
                 import surplus_wake
-                from tasksctl import load_state
                 next_surplus = now + float(surplus_wake.settings(cfg).get("poll_secs", 600))
-                busy = set((load_state(cfg).get("assignments") or {}).keys())
-                surplus_wake.tick(cfg, surplus_state, now, busy_panes=busy)
+                surplus_thread = threading.Thread(target=_surplus_tick, args=(cfg, surplus_state), daemon=True)
+                surplus_thread.start()
             except Exception as exc:
                 print(f"surplus wake error: {exc}", flush=True)
         time.sleep(1)

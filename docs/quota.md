@@ -32,19 +32,19 @@ Problem: weekly quota expires unspent while panes sit idle. The short window (cl
 `aiswarm quota surplus [provider ...] [--json]` reports per provider (agy: per family):
 
 - `weekly_left`: weekly % remaining.
-- `k`: weekly pts burned per full short window. Learned from `~/.local/share/aiswarm/quota-history.db` (last 21 days): samples grouped by (short reset, weekly reset); windows whose session dropped >= 30 pts count; `k = 100 * sum(d weekly) / sum(d session)`. Needs 2 windows, else `--default-k` (12.5, claude Dec 2026).
-- `ceiling_now`: weekly pts still burnable before reset = current window headroom + `k` per remaining window (last one pro rata).
+- `k`: weekly pts burned per full short window. Learned from `~/.local/share/aiswarm/quota-history.db` (last 21 days): samples grouped by (short reset, weekly reset), resets bucketed to 15 min (agy resets drift); windows whose session dropped >= 30 pts count; `k = 100 * sum(d weekly) / sum(d session)`. Needs 2 windows, else `--default-k` (12.5, claude Dec 2026).
+- `ceiling_now`: weekly pts still burnable before reset. Rate model: at most one full short window (5h) per 5h. Current window = `k * min(headroom, time left / 5h)`; later windows `k` each, the last pro rata.
 - `ceiling_lead`: same, if work only starts after `--lead` hours (default 5).
 - `deadline`: latest start time where `util * ceiling` still covers `weekly_left`.
-- `state`: `LOST` if `weekly_left > ceiling_now`; `RISK` if `weekly_left > util * ceiling_lead` (`--util` 0.75 = fraction of the ceiling a real swarm burns); else `OK`. No short window (grok) is never LOST. No weekly reset time = `UNKNOWN`.
+- `state`: `LOST` if `weekly_left > ceiling_now`; `RISK` if `weekly_left > util * ceiling_lead` (`--util` 0.75 = fraction of the ceiling a real swarm burns); else `OK`. No short window (grok, agy argon) is never LOST. No weekly reset time, or claude/codex telemetry missing the short window = `UNKNOWN`.
 
 Exit code 3 if any RISK/LOST. Replaying Dec 4-10 claude history (`fixtures/quota_claude_2026-12-04_10.csv`, `test_surplus.py`): RISK Dec 9 08:10, LOST Dec 10 05:16.
 
 ## Wake-up
 
-`session_worker.py` calls `swarm/surplus_wake.py` every `poll_secs`. For each pane whose provider (agy: model family) is RISK/LOST, and that is monitor-idle, has no pending log message, and holds no tasks assignment, it sends one surplus prompt per `cooldown_secs`. The prompt lists To Do backlog tasks labelled `filler`, else one item from a fixed list (tests, review recent commits, doc drift, dead code, graphify). Runs even when babysit and tasks are off.
+`session_worker.py` calls `swarm/surplus_wake.py` every `poll_secs`. For each pane whose provider (agy: model family) is RISK/LOST, and that is monitor-idle, has no pending log message, and holds no tasks assignment, it sends one surplus prompt per `cooldown_secs`. Each woken pane gets a different unassigned To Do `filler` task that passes the dispatcher's `after:` and dependency gates (it must self-assign first), else one item from a fixed list (tests, review recent commits, doc drift, dead code, graphify). Runs even when babysit and tasks are off.
 
-One `phone-ping` per provider/family, weekly cycle and state, deduped across swarms by files in `~/.local/share/aiswarm/surplus/`.
+Probes run in a thread so the pane loop never blocks. One `phone-ping` per provider/family per weekly cycle (RISK and LOST are one episode), deduped across swarms by files in `~/.local/share/aiswarm/surplus/`.
 
 ```yaml
 surplus:            # top-level, all optional
@@ -59,4 +59,4 @@ surplus:            # top-level, all optional
 
 ## quota-gate
 
-`quota-gate` (myhome `bin/`, outside this repo) tapers its reserve floor to 0 near each reset (weekly over 48h, short over 2.5h), allows a reduced rate down to `--min-frac` (0.5) of the required burn, and forces ALLOW when `aiswarm quota surplus <agent>` says RISK/LOST (`--no-surplus` to ignore).
+`quota-gate` (myhome `bin/`, outside this repo) tapers its reserve floor to 0 near each reset (weekly over 48h, short over 2.5h), and forces ALLOW when `aiswarm quota surplus <agent>` says RISK/LOST (`--no-surplus` to ignore), unless a relevant window is at 0%. agy: pass `--family {family}` in `gate_command`; without it every family must be RISK/LOST. `--min-frac` (default 1.0) allows a slower burn, but nothing throttles a running agent, so lower it only when the consumer really runs slower.

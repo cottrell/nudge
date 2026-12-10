@@ -64,25 +64,30 @@ def at_risk(results: list[qs.Surplus], agent: str, command: str) -> qs.Surplus |
 
 
 def filler_tasks(cfg) -> list[str]:
+    """Unassigned To Do `filler` tasks that pass the dispatcher's not-before and dependency gates."""
     try:
-        from .tasksctl import _run_backlog
+        from . import tasksctl as tc
     except ImportError:
-        from tasksctl import _run_backlog
+        import tasksctl as tc
     try:
-        proc = _run_backlog(cfg, ["task", "list", "-s", "To Do", "-l", "filler", "--plain"])
-        return [ln.strip() for ln in proc.stdout.splitlines() if "TASK-" in ln][:5]
-    except Exception:
+        proc = tc._run_backlog(cfg, ["task", "list", "-s", "To Do", "-l", "filler", "--unassigned", "--json", "--limit", "50"])
+        tasks = tc.parse_task_list_json(tc._json_or_raise(proc, "filler list"))
+        cache: dict = {}
+        return [f"{t.id} - {t.title}" for t in tasks
+                if not tc.task_deferred(t.labels) and not tc.dependency_gate(cfg, t.id, cache=cache).blocked][:10]
+    except Exception as exc:
+        print(f"surplus-wake filler lookup failed: {exc}", flush=True)
         return []
 
 
-def build_prompt(s: qs.Surplus, tasks: list[str], seq: int) -> str:
+def build_prompt(s: qs.Surplus, task: str | None, seq: int) -> str:
     when = time.strftime("%a %H:%M", time.localtime(s.weekly_reset_ts))
     name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
     head = (f"[quota surplus] {name} weekly quota is {s.state}: {s.weekly_left:.0f}% left, resets {when}, "
             f"only ~{(s.ceiling_now or 0):.0f}% still burnable. Unused quota is wasted; spend it on useful work now.")
-    if tasks:
-        body = ("Pick one To Do backlog task labelled filler (set yourself as assignee + In Progress first so "
-                "others skip it):\n" + "\n".join(f"- {t}" for t in tasks))
+    if task:
+        body = (f"Take filler backlog task {task}. First set yourself as assignee + In Progress via the backlog CLI; "
+                "if someone already holds it, do a fixed filler item instead.")
     else:
         body = f"No filler tasks queued. Do this: {FILLER[seq % len(FILLER)]}."
     tail = ("Keep changes small and safe, run tests, commit your own files. "
@@ -91,9 +96,10 @@ def build_prompt(s: qs.Surplus, tasks: list[str], seq: int) -> str:
 
 
 def _ping_once(cfg, s: qs.Surplus) -> bool:
-    """One phone ping per provider/family per weekly cycle and state, across all swarms."""
+    """One phone ping per provider/family per weekly cycle (RISK or LOST), across all swarms.
+    Reset hour, not epoch: relative resets drift by seconds between probes."""
     PING_DIR.mkdir(parents=True, exist_ok=True)
-    key = PING_DIR / f"{s.provider}-{s.family}-{s.weekly_reset_ts}-{s.state}"
+    key = PING_DIR / f"{s.provider}-{s.family}-{round(s.weekly_reset_ts / 3600)}"
     try:
         fd = os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
@@ -144,7 +150,10 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
         key = (s.provider, s.family)
         if st.get("ping") and key not in pinged:
             pinged.add(key)
-            ping(s)
+            try:
+                ping(s)
+            except Exception as exc:
+                print(f"surplus-wake ping failed: {exc}", flush=True)
         if pane in busy or (pane in last and now - last[pane] < float(st["cooldown_secs"])):
             continue
         if pending(pane) or monitor(pane) != "idle":
@@ -153,7 +162,7 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
             tasks = filler_tasks(cfg)
         seq = state.get("seq", 0)
         state["seq"] = seq + 1
-        msg = build_prompt(s, tasks, seq)
+        msg = build_prompt(s, tasks.pop(0) if tasks else None, seq)
         send(pane, msg)
         last[pane] = now
         actions.append({"pane": pane, "provider": s.provider, "family": s.family, "state": s.state})

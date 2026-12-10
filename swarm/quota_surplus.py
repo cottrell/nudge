@@ -57,9 +57,12 @@ class Surplus:
         return d
 
 
+RESET_BUCKET = 900  # agy resets are relative ("in 4h 59m") and drift between samples
+
+
 def learn_k(rows: list[tuple[int, str, float, int]], weekly: str, short: str,
-            now: float | None = None) -> tuple[float | None, int, float | None]:
-    """rows: (sampled_at, label, pct_remaining, reset_ts). Returns (k, groups_used, window_h).
+            now: float | None = None) -> tuple[float | None, int]:
+    """rows: (sampled_at, label, pct_remaining, reset_ts). Returns (k, groups_used).
 
     Groups paired samples by (short reset_ts, weekly reset_ts) so each group is one short window.
     Only groups whose session dropped >= MIN_GROUP_SESSION_DROP count (weekly rounding noise).
@@ -70,9 +73,9 @@ def learn_k(rows: list[tuple[int, str, float, int]], weekly: str, short: str,
         if ts < now - LEARN_DAYS * 86400 or ts > now:
             continue
         if label in (weekly, short):
-            by_ts.setdefault(ts, {})[label] = (float(pct), int(reset_ts or 0))
+            r = int(reset_ts or 0)
+            by_ts.setdefault(ts, {})[label] = (float(pct), round(r / RESET_BUCKET) if r > 0 else 0)
     groups: dict[tuple[int, int], list[tuple[int, float, float]]] = {}
-    short_resets: set[int] = set()
     for ts in sorted(by_ts):
         d = by_ts[ts]
         if weekly not in d or short not in d:
@@ -80,7 +83,6 @@ def learn_k(rows: list[tuple[int, str, float, int]], weekly: str, short: str,
         (w, wr), (s, sr) = d[weekly], d[short]
         if sr <= 0 or wr <= 0:
             continue
-        short_resets.add(sr)
         groups.setdefault((sr, wr), []).append((ts, s, w))
     ds_sum = dw_sum = 0.0
     used = 0
@@ -92,26 +94,23 @@ def learn_k(rows: list[tuple[int, str, float, int]], weekly: str, short: str,
             dw_sum += max(0.0, dw)
             used += 1
     k = 100.0 * dw_sum / ds_sum if used >= MIN_GROUPS and ds_sum > 0 else None
-    rs = sorted(short_resets)
-    gaps = sorted(b - a for a, b in zip(rs, rs[1:]) if 3600 <= b - a <= 86400)
-    window_h = gaps[len(gaps) // 2] / 3600.0 if len(gaps) >= 3 else None
-    return k, used, window_h
+    return k, used
 
 
 def ceiling(at: float, k: float, window_h: float, short_pct: float, short_reset: int,
             weekly_reset: int) -> float:
     """Weekly pts burnable from time `at` until weekly reset.
 
-    Current short window contributes its remaining headroom if it is still open at `at`;
-    later windows count fully, the last one pro rata by time before weekly reset.
+    Rate model: at most one full short window of burn per window_h. The current window gives
+    min(headroom, time left in it); later windows count fully, the last one pro rata.
     """
     if at >= weekly_reset:
         return 0.0
     w = window_h * 3600.0
     total = 0.0
     if short_reset > at:
-        total += k * short_pct / 100.0
         start = min(short_reset, weekly_reset)
+        total += k * min(short_pct / 100.0, (start - at) / w)
     else:
         start = at
     total += k * max(0.0, weekly_reset - start) / w
@@ -187,17 +186,26 @@ def surplus_for(provider: str, limits: list[dict], rows: list[tuple[int, str, fl
             continue
         family = weekly.removesuffix("_weekly") if weekly != "weekly" else provider
         sl = by_label.get(short) if short else None
-        k = window_h = None
+        if short and sl is None:
+            if provider == "agy":
+                short = None  # family without a short window (e.g. argon)
+            else:
+                out.append(Surplus(provider=provider, family=family, state="UNKNOWN", weekly_left=float(wl.get("pct", 0)),
+                                   ceiling_now=None, ceiling_lead=None, k=None, k_source="none", window_h=DEFAULT_WINDOW_H,
+                                   hours_to_reset=0.0, deadline_ts=0, weekly_reset_ts=int(wl.get("reset_ts") or 0),
+                                   notes=[f"no {short} limit in telemetry"]))
+                continue
+        k = None
         k_source = "none"
         if short:
-            k, groups, window_h = learn_k(rows, weekly, short, now=now)
+            k, groups = learn_k(rows, weekly, short, now=now)
             k_source = f"learned({groups} windows)" if k is not None else "default"
             if k is None:
                 k = knobs.default_k
-        sl_pct = float(sl.get("pct", 100)) if sl else (100.0 if short else None)
-        sl_reset = int(sl.get("reset_ts") or 0) if sl else 0
+        sl_pct = float(sl.get("pct", 100)) if (short and sl) else None
+        sl_reset = int(sl.get("reset_ts") or 0) if (short and sl) else 0
         out.append(evaluate(provider, family, float(wl.get("pct", 0)), int(wl.get("reset_ts") or 0),
-                            sl_pct, sl_reset, k, k_source, window_h or DEFAULT_WINDOW_H, knobs, now=now))
+                            sl_pct, sl_reset, k, k_source, DEFAULT_WINDOW_H, knobs, now=now))
     return out
 
 

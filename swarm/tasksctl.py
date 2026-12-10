@@ -850,6 +850,13 @@ def pane_passes_gate(cfg: SwarmConfig, pane: str) -> bool:
     cmd = p_spec.tasks_gate_command
     # Allow simple token substitutions
     cmd = cmd.replace("{pane}", pane).replace("{agent}", p_spec.agent or "")
+    if "{family}" in cmd:
+        try:
+            from .surplus_wake import pane_family
+        except ImportError:
+            from surplus_wake import pane_family
+        agent = "agy" if p_spec.agent == "antigravity" else (p_spec.agent or "")
+        cmd = cmd.replace("{family}", pane_family(agent, p_spec.command) or "")
     try:
         res = subprocess.run(cmd, shell=True, check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return res.returncode == 0
