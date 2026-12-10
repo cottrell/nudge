@@ -50,6 +50,8 @@ def test_missing_short_limit():
     assert c.state == "UNKNOWN"
     (a,) = qs.surplus_for("agy", [dict(wk, label="argon_weekly")], [], qs.Knobs(), now=now)
     assert a.state == "OK" and a.family == "argon"
+    (g,) = qs.surplus_for("agy", [dict(wk, label="gemini_weekly")], [], qs.Knobs(), now=now)
+    assert g.state == "UNKNOWN"
 
 
 def test_replay_dec_trips_risk_before_idle_and_lost_by_dec10_05():
@@ -96,7 +98,7 @@ def test_tick_wakes_idle_once_and_pings_once(tmp_path, monkeypatch):
     sent, pinged = [], []
     kw = dict(compute=lambda provs: [_risk(), _risk("codex", state="OK")],
               monitor=lambda p: "working" if p == "0.1" else "idle", pending=lambda p: False,
-              send=lambda p, m: sent.append((p, m)), ping=pinged.append, busy_panes={"0.3"})
+              send=lambda p, m: sent.append((p, m)), ping=pinged.append, busy_panes=lambda: {"0.3"})
     state = {}
     acts = sw.tick(cfg, state, 1000.0, **kw)
     assert [a["pane"] for a in acts] == ["0.0"]
@@ -127,8 +129,9 @@ def test_ping_once_per_episode(tmp_path, monkeypatch):
     assert sw._ping_once(cfg, _risk()) is True
     assert sw._ping_once(cfg, _risk()) is False
     assert sw._ping_once(cfg, _risk(state="LOST")) is False  # same episode
-    drift = _risk(); drift.weekly_reset_ts += 42
-    assert sw._ping_once(cfg, drift) is False
+    for d in (42, 1800, -1800):
+        drift = _risk(); drift.weekly_reset_ts += d
+        assert sw._ping_once(cfg, drift) is False
     assert len(calls) == 1 and "t surplus-wake" in calls[0][0]
 
 

@@ -187,8 +187,8 @@ def surplus_for(provider: str, limits: list[dict], rows: list[tuple[int, str, fl
         family = weekly.removesuffix("_weekly") if weekly != "weekly" else provider
         sl = by_label.get(short) if short else None
         if short and sl is None:
-            if provider == "agy":
-                short = None  # family without a short window (e.g. argon)
+            if provider == "agy" and family == "argon":
+                short = None  # argon has no short window
             else:
                 out.append(Surplus(provider=provider, family=family, state="UNKNOWN", weekly_left=float(wl.get("pct", 0)),
                                    ceiling_now=None, ceiling_lead=None, k=None, k_source="none", window_h=DEFAULT_WINDOW_H,

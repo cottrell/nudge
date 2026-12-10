@@ -51,8 +51,7 @@ def _surplus_tick(cfg, state: dict) -> None:
     try:
         import surplus_wake
         from tasksctl import load_state
-        busy = set((load_state(cfg).get("assignments") or {}).keys())
-        surplus_wake.tick(cfg, state, busy_panes=busy)
+        surplus_wake.tick(cfg, state, busy_panes=lambda: set((load_state(cfg).get("assignments") or {}).keys()))
     except Exception as exc:
         print(f"surplus wake error: {exc}", flush=True)
 

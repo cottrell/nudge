@@ -99,7 +99,10 @@ def _ping_once(cfg, s: qs.Surplus) -> bool:
     """One phone ping per provider/family per weekly cycle (RISK or LOST), across all swarms.
     Reset hour, not epoch: relative resets drift by seconds between probes."""
     PING_DIR.mkdir(parents=True, exist_ok=True)
-    key = PING_DIR / f"{s.provider}-{s.family}-{round(s.weekly_reset_ts / 3600)}"
+    hour = round(s.weekly_reset_ts / 3600)
+    if any((PING_DIR / f"{s.provider}-{s.family}-{h}").exists() for h in (hour - 1, hour + 1)):
+        return False
+    key = PING_DIR / f"{s.provider}-{s.family}-{hour}"
     try:
         fd = os.open(key, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError:
@@ -114,7 +117,7 @@ def _ping_once(cfg, s: qs.Surplus) -> bool:
     return True
 
 
-def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes: set[str] | None = None,
+def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes=None,
          monitor=None, pending=None, send=None, ping=None) -> list[dict]:
     """One pass. `state` persists in memory across calls: {'last_wake': {pane: ts}, 'seq': n}."""
     now = now if now is not None else time.time()
@@ -139,8 +142,10 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
                                                meta={"surplus": True}))
     ping = ping or (lambda s: _ping_once(cfg, s))
     last = state.setdefault("last_wake", {})
-    busy = busy_panes or set()
-    tasks = None
+    # busy_panes: set, or callable re-read right before each send (dispatcher runs concurrently).
+    busy = busy_panes if callable(busy_panes) else (lambda: busy_panes or set())
+    # Slow lookup first, so the idle/pending/assignment checks sit right before the send.
+    tasks = filler_tasks(cfg) if any(at_risk(results, a, c) for a, c in agents.values()) else []
     actions = []
     pinged = set()
     for pane, (agent, command) in agents.items():
@@ -154,12 +159,10 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
                 ping(s)
             except Exception as exc:
                 print(f"surplus-wake ping failed: {exc}", flush=True)
-        if pane in busy or (pane in last and now - last[pane] < float(st["cooldown_secs"])):
+        if pane in last and now - last[pane] < float(st["cooldown_secs"]):
             continue
-        if pending(pane) or monitor(pane) != "idle":
+        if pending(pane) or monitor(pane) != "idle" or pane in busy():
             continue
-        if tasks is None:
-            tasks = filler_tasks(cfg)
         seq = state.get("seq", 0)
         state["seq"] = seq + 1
         msg = build_prompt(s, tasks.pop(0) if tasks else None, seq)
