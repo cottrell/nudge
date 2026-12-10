@@ -468,8 +468,13 @@ windows:
     assert events[0][4] == "/clear"
     common.advance_cursor(cfg.session_name, "0.0", events[0][0])
 
-    # broadcast clear (default all agent panes) test
-    assert swarm_cli.main(["clear", "-c", str(cfg_path)]) == 0
+    # bare clear without target should fail safely
+    assert swarm_cli.main(["clear", "-c", str(cfg_path)]) == 1
+    captured_err = capsys.readouterr().err
+    assert "all" in captured_err
+
+    # broadcast clear (explicit 'all') test
+    assert swarm_cli.main(["clear", "-c", str(cfg_path), "all"]) == 0
     captured = capsys.readouterr().out
     assert "log-broadcast to" in captured
     assert "0.0" in captured

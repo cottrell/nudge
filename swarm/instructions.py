@@ -211,7 +211,7 @@ Messaging:
                                    Durable log message, delivered on idle
   aiswarm unsend <id>              Cancel a queued message before delivery
   aiswarm broadcast "msg"          Immediate send to agent panes
-  aiswarm clear [pane]             Send '/clear' via log (default: all agent panes)
+  aiswarm clear <pane|all>         Send '/clear' via log (pane id or 'all')
   aiswarm log                      Inspect the comms event log
   aiswarm clear-comms              Clear the event log (destructive)
   aiswarm healthcheck pong <pane> <nonce>

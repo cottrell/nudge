@@ -532,14 +532,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     clear_p = sub.add_parser(
         "clear",
-        help="Send '/clear' to all agent panes (or target pane) via the event log",
-        description="Send '/clear' to all agent panes by default, or a specific target pane, via the event log.",
+        help="Send '/clear' to a target pane or 'all' agent panes via the event log",
+        description="Send '/clear' to a specific target pane, or 'all' agent panes, via the event log.",
         epilog=(
             "examples:\n"
-            "  aiswarm clear           # broadcasts /clear to all agent panes\n"
             "  aiswarm clear 0.0       # sends /clear to pane 0.0\n"
+            "  aiswarm clear all       # broadcasts /clear to all agent panes\n"
             "  aiswarm clear -c .aiswarm/config.yaml 0.1\n"
-            "  aiswarm clear ./swarm.yaml   # legacy: optional leading config path"
+            "  aiswarm clear ./swarm.yaml all   # legacy: optional leading config path"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -553,8 +553,8 @@ def build_parser() -> argparse.ArgumentParser:
     clear_p.add_argument(
         "tokens",
         nargs="*",
-        metavar=("PANE"),
-        help="Optional PANE id (e.g. 0.2). If omitted, broadcasts /clear to all agent panes.",
+        metavar=("TARGET"),
+        help="Target PANE id (e.g. 0.2) or 'all' to broadcast /clear to all agent panes.",
     )
     clear_p.add_argument(
         "-A",
@@ -1221,9 +1221,13 @@ def main(argv: list[str] | None = None) -> int:
             explicit, target = _split_clear_tokens(
                 args.tokens, getattr(args, "config_file", None)
             )
+            if target is None:
+                raise ValueError(
+                    "clear requires a target pane (e.g. 'aiswarm clear 0.0') or 'all' (e.g. 'aiswarm clear all')"
+                )
             cfg = load_config(explicit)
             msg = "/clear"
-            if target is None:
+            if target == "all":
                 swarm_topology.broadcast(
                     cfg,
                     msg,
