@@ -5498,3 +5498,62 @@ def test_cli_qualified_capture_and_wait(tmp_path: Path, monkeypatch, capsys):
         assert "conflicting swarm targets" in err_conf
     finally:
         shutil.rmtree(target_dir, ignore_errors=True)
+
+
+
+def test_verify_clear_output():
+    import pane_worker
+
+    ok, detail = pane_worker._verify_clear_output("45% ctx", "› /clear\n45% ctx")
+    assert not ok
+    assert "/clear" in detail
+
+    ok, detail = pane_worker._verify_clear_output("45% ctx", "1% ctx")
+    assert ok
+    assert "dropped" in detail
+
+    ok, detail = pane_worker._verify_clear_output("45% ctx", "45% ctx")
+    assert not ok
+    assert "did not drop" in detail
+
+    ok, detail = pane_worker._verify_clear_output("40% context left", "100% context left")
+    assert ok
+    assert "rose" in detail
+
+    ok, detail = pane_worker._verify_clear_output("40% context left", "40% context left")
+    assert not ok
+    assert "did not reset" in detail
+
+    # Rate-limit footer ("5h limit: 29% left") must not be mistaken for context left
+    ok, _ = pane_worker._verify_clear_output("5h limit: 29% left", "5h limit: 29% left")
+    assert ok
+
+
+def test_drain_comms_clear_waits_for_sustained_idle_and_does_not_batch_followup(tmp_path: Path, monkeypatch, capsys):
+    import pane_worker
+
+    session = f"clear_drain_{tmp_path.name}"
+    monkeypatch.setattr(common, "_comms_db_path", lambda s: tmp_path / "rt" / s / "comms.db")
+    monkeypatch.setenv("AISWARM_CLEAR_VERIFY_DELAY", "0")
+
+    sent = []
+    monkeypatch.setattr(pane_worker, "_send_message", lambda target, msg, simulate=False: sent.append(msg))
+    captures = iter(["45% ctx", "45% ctx"])
+    monkeypatch.setattr(pane_worker, "_capture_pane_tail", lambda target, lines=30: next(captures, ""))
+
+    common.log_send(session, "0.0", "/clear", sender="cli clear", etype="clear")
+    common.log_send(session, "0.0", "next task", sender="orch")
+
+    # Brief idle (< clear_idle_secs): neither /clear nor follow-up prompt should fire
+    pane_worker._drain_comms(session, f"{session}:0.0", "0.0", idle_secs=2.0, clear_idle_secs=5.0)
+    assert sent == []
+
+    # Sustained idle (>= clear_idle_secs): /clear fires alone, follow-up waits for next drain;
+    # failed verification (45% -> 45%) logs loudly to stderr.
+    pane_worker._drain_comms(session, f"{session}:0.0", "0.0", idle_secs=6.0, clear_idle_secs=5.0)
+    assert sent == ["/clear"]
+    assert "WARNING: /clear verification FAILED" in capsys.readouterr().err
+
+    # Next drain delivers the queued follow-up prompt
+    pane_worker._drain_comms(session, f"{session}:0.0", "0.0", idle_secs=6.0, clear_idle_secs=5.0)
+    assert sent == ["/clear", "aiswarm-send: from orch: next task"]

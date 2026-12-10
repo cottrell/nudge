@@ -47,9 +47,19 @@ if [ "$PREFIX_MODE" -eq 1 ] && [ -n "$TMUX" ]; then
     MSG="${SENDER}: ${MSG}"
 fi
 
-BUF="nudge-$$-$RANDOM"
-tmux set-buffer -b "$BUF" -- "$MSG"
-tmux paste-buffer -b "$BUF" -p -t "$TARGET"
-sleep "${TMUX_SEND_ENTER_DELAY:-0.1}"
-tmux send-keys -t "$TARGET" C-m
-tmux delete-buffer -b "$BUF" 2>/dev/null
+if [[ "$MSG" == /* && "$MSG" != *$'\n'* ]]; then
+    # Single-line slash commands (e.g. /clear): type literally so TUI slash-command
+    # handlers trigger reliably, then send a second Enter for autocomplete menus (e.g. Grok).
+    tmux send-keys -t "$TARGET" -l -- "$MSG"
+    sleep "${TMUX_SEND_ENTER_DELAY:-0.15}"
+    tmux send-keys -t "$TARGET" C-m
+    sleep "${TMUX_SEND_SLASH_ENTER2_DELAY:-0.25}"
+    tmux send-keys -t "$TARGET" C-m
+else
+    BUF="nudge-$$-$RANDOM"
+    tmux set-buffer -b "$BUF" -- "$MSG"
+    tmux paste-buffer -b "$BUF" -p -t "$TARGET"
+    sleep "${TMUX_SEND_ENTER_DELAY:-0.1}"
+    tmux send-keys -t "$TARGET" C-m
+    tmux delete-buffer -b "$BUF" 2>/dev/null
+fi

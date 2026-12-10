@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -70,6 +71,48 @@ def _send_message(target: str, msg: str, simulate: bool = False) -> None:
     subprocess.run([str(_TMUX_SEND), "--no-prefix", target, msg], check=False)
 
 
+def _capture_pane_tail(target: str, lines: int = 30) -> str:
+    try:
+        res = subprocess.run(
+            ["tmux", "capture-pane", "-p", "-t", target, "-S", f"-{lines}"],
+            capture_output=True, text=True, timeout=5, check=False,
+        )
+        return res.stdout if res.returncode == 0 else ""
+    except Exception:
+        return ""
+
+
+_PROMPT_CLEAR_RE = re.compile(r"^\s*[›❯>$]\s*/clear\b")
+_CTX_USED_RE = re.compile(r"(\d+(?:\.\d+)?)%\s*(?:ctx|context\b)(?!\s*left)", re.IGNORECASE)
+_CTX_LEFT_RE = re.compile(r"(\d+(?:\.\d+)?)%\s+context\s+left\b", re.IGNORECASE)
+
+
+def _verify_clear_output(before: str, after: str, agent: str = "") -> tuple[bool, str]:
+    """Check whether /clear actually reset the pane instead of getting dropped or stuck."""
+    if not after:
+        return True, "no capture"
+    for line in after.splitlines():
+        if _PROMPT_CLEAR_RE.search(line):
+            return False, f"input prompt still contains /clear: {line.strip()!r}"
+    b_used = [float(m.group(1)) for m in _CTX_USED_RE.finditer(before or "")]
+    a_used = [float(m.group(1)) for m in _CTX_USED_RE.finditer(after)]
+    if b_used and a_used:
+        b_val, a_val = b_used[-1], a_used[-1]
+        if a_val < b_val:
+            return True, f"ctx dropped {b_val:g}% -> {a_val:g}%"
+        if a_val >= 20.0:
+            return False, f"ctx did not drop ({b_val:g}% -> {a_val:g}%)"
+    b_left = [float(m.group(1)) for m in _CTX_LEFT_RE.finditer(before or "")]
+    a_left = [float(m.group(1)) for m in _CTX_LEFT_RE.finditer(after)]
+    if b_left and a_left:
+        b_val, a_val = b_left[-1], a_left[-1]
+        if a_val > b_val:
+            return True, f"context left rose {b_val:g}% -> {a_val:g}%"
+        if b_val < 90.0 and a_val <= b_val:
+            return False, f"context left did not reset ({b_val:g}% -> {a_val:g}%)"
+    return True, "ok"
+
+
 def _format_delivered_message(payload: str, sender: str | None) -> str:
     if not sender:
         return payload
@@ -82,7 +125,8 @@ def _format_delivered_message(payload: str, sender: str | None) -> str:
 
 
 def _drain_comms(session: str, target: str, pane: str, simulate: bool = False,
-                 spec: dict | None = None, claim_any_message: bool = False) -> None:
+                 spec: dict | None = None, claim_any_message: bool = False,
+                 idle_secs: float | None = None, clear_idle_secs: float = 5.0) -> None:
     try:
         from common import (advance_broadcast_cursor, advance_cursor, claim_any,
                             claim_delivery,
@@ -100,18 +144,33 @@ def _drain_comms(session: str, target: str, pane: str, simulate: bool = False,
             claim_any(session, pane, (spec or {}).get("categories") or [])
         pending = get_pending_events(session, pane)
         for eid, _ts, sender, _etype, payload, _meta in pending:
-            if not claim_delivery(session, pane, eid):
-                continue  # unsent
             out_msg = _format_delivered_message(payload, sender)
+            is_clear = out_msg.strip() == "/clear" or _etype == "clear"
+            if is_clear and idle_secs is not None and idle_secs < clear_idle_secs:
+                return  # wait for sustained idle before firing /clear or anything behind it
+            if not claim_delivery(session, pane, eid):
+                advance_cursor(session, pane, eid)
+                continue  # unsent
+            before = _capture_pane_tail(target) if (is_clear and not simulate) else ""
             _send_message(target, out_msg, simulate)
             log_ack(session, pane, eid, pane, target)
             advance_cursor(session, pane, eid)
-        if pending: advance_cursor(session, pane, pending[-1][0])
+            if is_clear:
+                if not simulate:
+                    time.sleep(float(os.environ.get("AISWARM_CLEAR_VERIFY_DELAY", "1.5")))
+                    after = _capture_pane_tail(target)
+                    ok, detail = _verify_clear_output(before, after, agent=(spec or {}).get("agent", ""))
+                    if not ok:
+                        msg_err = f"WARNING: /clear verification FAILED for {session}:{pane} ({target}): {detail}"
+                        print(msg_err, file=sys.stderr, flush=True)
+                        _log_nudge(session, target, "clear_failed", detail)
+                return  # stop draining so follow-up prompts wait for /clear to settle
         bcasts = get_pending_broadcasts(session, pane)
         for eid, _ts, sender, _etype, payload, meta in bcasts:
             if spec is not None:
                 agent = spec.get("agent")
                 if not agent:
+                    advance_broadcast_cursor(session, pane, eid)
                     continue
                 monitor = spec.get("monitor")
                 if monitor is None:
@@ -125,14 +184,29 @@ def _drain_comms(session: str, target: str, pane: str, simulate: bool = False,
                     except Exception:
                         pass
                 if not include_nonmonitored and not monitor:
+                    advance_broadcast_cursor(session, pane, eid)
                     continue
-            if not claim_delivery(session, f"{pane}:bcast", eid, cancel_key="__broadcast__"):
-                continue  # unsent
             out_msg = _format_delivered_message(payload, sender)
+            is_clear = out_msg.strip() == "/clear" or _etype == "clear"
+            if is_clear and idle_secs is not None and idle_secs < clear_idle_secs:
+                return
+            if not claim_delivery(session, f"{pane}:bcast", eid, cancel_key="__broadcast__"):
+                advance_broadcast_cursor(session, pane, eid)
+                continue  # unsent
+            before = _capture_pane_tail(target) if (is_clear and not simulate) else ""
             _send_message(target, out_msg, simulate)
             log_ack(session, pane, eid, "__broadcast__", target)
             advance_broadcast_cursor(session, pane, eid)
-        if bcasts: advance_broadcast_cursor(session, pane, bcasts[-1][0])
+            if is_clear:
+                if not simulate:
+                    time.sleep(float(os.environ.get("AISWARM_CLEAR_VERIFY_DELAY", "1.5")))
+                    after = _capture_pane_tail(target)
+                    ok, detail = _verify_clear_output(before, after, agent=(spec or {}).get("agent", ""))
+                    if not ok:
+                        msg_err = f"WARNING: /clear verification FAILED for {session}:{pane} ({target}): {detail}"
+                        print(msg_err, file=sys.stderr, flush=True)
+                        _log_nudge(session, target, "clear_failed", detail)
+                return
     except Exception as exc:
         print(f"comms error {session}:{pane}: {exc}", flush=True)
 
@@ -198,6 +272,7 @@ class PaneWorker:
         self.session, self.pane, self.target = session, pane, f"{session}:{pane}"
         self.state_file = state_file
         self.last_poll = 0.0; self.nonidle_since = 0; self.next_nudge_at = 0
+        self.idle_since = 0.0
         self.nudge_count = 0; self.mu = 5.0; self.sigma = 2.0
         self.pct_at_nudge = None; self.nudge_sent_ts = 0.0
         self.current_pct = None; self.current_reset_ts = None; self.stats_last_probe = 0.0
@@ -241,18 +316,26 @@ class PaneWorker:
         target = str(spec.get("target") or self.target); self.target = target
         simulate = bool(spec.get("simulate", False))
         _ensure_quota_refresh(str(spec.get("agent") or ""), int(spec.get("quota_probe_secs", 300)))
+        clear_idle_secs = float(spec.get("clear_idle_secs", 5.0))
         if self.initial_comms:
-            _drain_comms(self.session, target, self.pane, simulate=simulate, spec=spec)
+            _drain_comms(self.session, target, self.pane, simulate=simulate, spec=spec,
+                         idle_secs=0.0, clear_idle_secs=clear_idle_secs)
             self.initial_comms = False
         # Pass session/pane directly — do not re-parse path (breaks names with '_').
         state = query_monitor_socket(self.session, self.pane).get("state", "")
         long_prompt = str(spec.get("long_prompt") or ""); short_prompt = str(spec.get("short_prompt") or long_prompt)
+        if state == "idle":
+            if not self.idle_since: self.idle_since = now_f
+        else:
+            self.idle_since = 0.0
         if state in ("idle", ""): self.nonidle_since = 0
         elif not self.nonidle_since: self.nonidle_since = now
         force_at = self.nonidle_since + int(spec.get("max_nonidle_secs", 1800)) if long_prompt and self.nonidle_since else 0
         if state == "idle":
             _drain_comms(self.session, target, self.pane, simulate=simulate, spec=spec,
-                         claim_any_message=True)
+                         claim_any_message=True,
+                         idle_secs=now_f - self.idle_since,
+                         clear_idle_secs=clear_idle_secs)
             if long_prompt or short_prompt:
                 self._quota(spec, now_f)
                 if not self.next_nudge_at:
