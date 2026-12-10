@@ -1479,6 +1479,33 @@ def test_pane_worker_tick_preserves_underscore_session(monkeypatch):
     assert calls == [("my_session", "0.1")]
 
 
+def test_pane_worker_startup_drain_skips_working_pane(monkeypatch):
+    drains = []
+    state = {"state": "working"}
+    monkeypatch.setattr(babysit_worker, "query_monitor_socket", lambda *a, **k: dict(state))
+    monkeypatch.setattr(babysit_worker, "_drain_comms", lambda *a, **k: drains.append(k.get("idle_secs")))
+    monkeypatch.setattr(babysit_worker, "_ensure_quota_refresh", lambda *a, **k: None)
+    worker = babysit_worker.PaneWorker("demo", "0.1")
+    spec = {"interval_secs": 60, "long_prompt": "", "short_prompt": "", "target": "demo:0.1"}
+    worker.last_poll = 0.0
+    worker.tick(spec, now_f=100.0)
+    assert drains == [] and worker.initial_comms is False
+    state["state"] = "idle"
+    worker.tick(spec, now_f=200.0)
+    assert len(drains) == 1  # delivered by the normal idle path
+
+
+def test_pane_worker_startup_drain_when_idle(monkeypatch):
+    drains = []
+    monkeypatch.setattr(babysit_worker, "query_monitor_socket", lambda *a, **k: {"state": "idle"})
+    monkeypatch.setattr(babysit_worker, "_drain_comms", lambda *a, **k: drains.append(k.get("idle_secs")))
+    monkeypatch.setattr(babysit_worker, "_ensure_quota_refresh", lambda *a, **k: None)
+    worker = babysit_worker.PaneWorker("demo", "0.1")
+    worker.last_poll = 0.0
+    worker.tick({"interval_secs": 60, "long_prompt": "", "short_prompt": "", "target": "demo:0.1"}, now_f=100.0)
+    assert drains[0] == 0.0
+
+
 def test_pane_spec_reloads_only_after_mtime_change(tmp_path: Path, monkeypatch):
     cfg = load_config(write_config(tmp_path, """
 session_name: demo

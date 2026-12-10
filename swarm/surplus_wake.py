@@ -14,10 +14,12 @@ from pathlib import Path
 
 try:
     from . import quota_surplus as qs
-    from .common import QUOTA_AGENT_MAP, get_pending_events, log_send, query_monitor_state
+    from .common import (QUOTA_AGENT_MAP, get_pending_any, get_pending_broadcasts, get_pending_events,
+                         log_send, query_monitor_state)
 except ImportError:
     import quota_surplus as qs
-    from common import QUOTA_AGENT_MAP, get_pending_events, log_send, query_monitor_state
+    from common import (QUOTA_AGENT_MAP, get_pending_any, get_pending_broadcasts, get_pending_events,
+                        log_send, query_monitor_state)
 
 DEFAULTS = {"enabled": True, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
             "util": 0.75, "ping": True, "ttl": 1800}
@@ -29,6 +31,12 @@ FILLER = [
     "refresh graphify-out if the repo uses it, then look for one structural cleanup",
 ]
 PING_DIR = Path(os.environ.get("AISWARM_SURPLUS_DIR") or Path.home() / ".local/share/aiswarm/surplus")
+
+
+def has_pending(session: str, pane: str) -> bool:
+    """Direct, broadcast, or unclaimed `any` work waiting: an idle pane will get it soon, so do not pile on."""
+    return bool(get_pending_events(session, pane) or get_pending_broadcasts(session, pane)
+                or get_pending_any(session, due_only=True))
 
 
 def settings(cfg) -> dict:
@@ -137,7 +145,7 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
         compute = lambda provs: qs.compute_all(provs, knobs, db, ttl=int(st["ttl"]))
     results = compute(sorted({a for a, _ in agents.values()}))
     monitor = monitor or (lambda pane: query_monitor_state(cfg.session_name, pane))
-    pending = pending or (lambda pane: bool(get_pending_events(cfg.session_name, pane)))
+    pending = pending or (lambda pane: has_pending(cfg.session_name, pane))
     send = send or (lambda pane, msg: log_send(cfg.session_name, pane, msg, sender="surplus-wake",
                                                meta={"surplus": True}))
     ping = ping or (lambda s: _ping_once(cfg, s))

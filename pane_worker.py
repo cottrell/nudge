@@ -317,12 +317,14 @@ class PaneWorker:
         simulate = bool(spec.get("simulate", False))
         _ensure_quota_refresh(str(spec.get("agent") or ""), int(spec.get("quota_probe_secs", 300)))
         clear_idle_secs = float(spec.get("clear_idle_secs", 5.0))
-        if self.initial_comms:
-            _drain_comms(self.session, target, self.pane, simulate=simulate, spec=spec,
-                         idle_secs=0.0, clear_idle_secs=clear_idle_secs)
-            self.initial_comms = False
         # Pass session/pane directly — do not re-parse path (breaks names with '_').
         state = query_monitor_socket(self.session, self.pane).get("state", "")
+        if self.initial_comms:
+            # Backlog from before a worker restart: never type into a working pane; the idle path delivers it later.
+            if state != "working":
+                _drain_comms(self.session, target, self.pane, simulate=simulate, spec=spec,
+                             idle_secs=0.0, clear_idle_secs=clear_idle_secs)
+            self.initial_comms = False
         long_prompt = str(spec.get("long_prompt") or ""); short_prompt = str(spec.get("short_prompt") or long_prompt)
         if state == "idle":
             if not self.idle_since: self.idle_since = now_f
