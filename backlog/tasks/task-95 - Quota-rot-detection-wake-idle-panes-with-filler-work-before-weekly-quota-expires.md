@@ -3,10 +3,11 @@ id: TASK-95
 title: >-
   Quota rot detection: wake idle panes with filler work before weekly quota
   expires
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - '@claude-0.2'
 created_date: '2026-12-10T22:43:16Z'
-updated_date: '2026-12-10T22:43:25Z'
+updated_date: '2026-12-10T22:55:14Z'
 labels:
   - quota
   - babysit
@@ -38,14 +39,26 @@ No paid weekly quota expires unused when there was time to spend it.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 A CLI (e.g. `aiswarm quota surplus [provider] --json`) reports per provider: weekly left, burnable ceiling, learned per-window cost, deadline, state OK/RISK/LOST
-- [ ] #2 Per-window cost is learned from quota-history.db (d weekly / d session over heavy stretches), with fallback default when history is thin
-- [ ] #3 RISK fires with lead time: weekly left > ceiling - margin, evaluated so it trips while recovery is still possible (not only when already lost)
-- [ ] #4 `quota-gate` floor tapers to 0 as weekly reset approaches and it allows a reduced rate instead of all-or-nothing HOLD; RISK forces ALLOW
-- [ ] #5 When RISK for a provider, dispatcher/babysit sends a surplus prompt to that provider's idle panes even with no assignable backlog task
-- [ ] #6 Surplus prompt draws from a filler pool: backlog tasks labelled `filler`, else a fixed list (test coverage, review recent commits, doc drift, dead code, graphify refresh); agent commits work
-- [ ] #7 One `phone-ping` per provider per RISK episode naming swarm and provider (no spam each sample)
-- [ ] #8 Agent-facing instructions tell agents to check the surplus CLI before going idle
-- [ ] #9 Test replays Dec 9-10 claude samples from quota-history.db and shows RISK tripping by ~05:00 Dec 10 or earlier
-- [ ] #10 docs/quota.md documents surplus mode and config knobs
+- [x] #1 A CLI (e.g. `aiswarm quota surplus [provider] --json`) reports per provider: weekly left, burnable ceiling, learned per-window cost, deadline, state OK/RISK/LOST
+- [x] #2 Per-window cost is learned from quota-history.db (d weekly / d session over heavy stretches), with fallback default when history is thin
+- [x] #3 RISK fires with lead time: weekly left > ceiling - margin, evaluated so it trips while recovery is still possible (not only when already lost)
+- [x] #4 `quota-gate` floor tapers to 0 as weekly reset approaches and it allows a reduced rate instead of all-or-nothing HOLD; RISK forces ALLOW
+- [x] #5 When RISK for a provider, dispatcher/babysit sends a surplus prompt to that provider's idle panes even with no assignable backlog task
+- [x] #6 Surplus prompt draws from a filler pool: backlog tasks labelled `filler`, else a fixed list (test coverage, review recent commits, doc drift, dead code, graphify refresh); agent commits work
+- [x] #7 One `phone-ping` per provider per RISK episode naming swarm and provider (no spam each sample)
+- [x] #8 Agent-facing instructions tell agents to check the surplus CLI before going idle
+- [x] #9 Test replays Dec 9-10 claude samples from quota-history.db and shows RISK tripping by ~05:00 Dec 10 or earlier
+- [x] #10 docs/quota.md documents surplus mode and config knobs
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Reviewed by 0.0 (two rounds). quota-gate in myhome b754007f/12ce051a: floor taper, --family, surplus override (needs all agy families RISK, no 0% window). Reduced rate: --min-frac exists but default 1.0, since nothing throttles a running agent (0.0 review). Open, not fixed: pane_worker startup drain can deliver queued events to a working pane; broadcasts not counted as pending (pre-existing comms). Providers sometimes reset early (human note): documented in docs/quota.md caveat.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+aiswarm quota surplus [prov] --json: learns weekly pts per 5h window from quota-history.db (claude ~12.5-13), ceiling of burnable quota, OK/RISK/LOST with 5h lead and util 0.75. session_worker (thread) wakes idle, unassigned panes of RISK/LOST providers with gated filler tasks or a fixed list; one phone-ping per weekly episode across swarms. Replay of Dec 4-10 claude history: RISK Dec 9 08:10 (before the 09:40 idle stretch), LOST Dec 10 05:16. Commits e14fa84, 7906934, 2b55e60; tests test_surplus.py; docs/quota.md. Takes effect after session worker restart.
+<!-- SECTION:FINAL_SUMMARY:END -->
