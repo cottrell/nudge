@@ -72,9 +72,33 @@ echo ""
 
 "$DIR/tmux-send" --no-prefix "$TARGET" "$START_CMD"
 
+PYTHON="$(command -v python3 || command -v python)"
+
+sock_query() {
+  "$PYTHON" - "$SOCK" "$1" <<'PY'
+import socket, sys
+sock_path, cmd = sys.argv[1], sys.argv[2]
+with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+    s.settimeout(2.0)
+    s.connect(sock_path)
+    s.sendall(cmd.encode())
+    chunks = []
+    while True:
+        chunk = s.recv(4096)
+        if not chunk:
+            break
+        chunks.append(chunk)
+sys.stdout.buffer.write(b"".join(chunks))
+PY
+}
+
+sock_status() {
+  sock_query status 2>/dev/null | "$PYTHON" -c 'import json,sys; print(json.load(sys.stdin).get("state",""))' 2>/dev/null || true
+}
+
 # Ensure the monitor socket is responsive before waiting on agent state
 for _ in $(seq 1 30); do
-  if printf 'status' | nc -U "$SOCK" >/dev/null 2>&1; then
+  if sock_query status >/dev/null 2>&1; then
     break
   fi
   sleep 0.5
@@ -82,12 +106,8 @@ done
 
 echo "Current monitor state (before wait): $(sock_status 2>/dev/null || echo 'unavailable')"
 
-sock_status() {
-  printf 'status' | nc -U "$SOCK" 2>/dev/null | python -c 'import json,sys; print(json.load(sys.stdin).get("state",""))' 2>/dev/null || true
-}
-
 latest_transition_state() {
-  python - "$TRANSITIONS_TMP" <<'PY'
+  "$PYTHON" - "$TRANSITIONS_TMP" <<'PY'
 import json, sys
 path = sys.argv[1]
 last = ""
@@ -107,7 +127,7 @@ PY
 }
 
 transition_count() {
-  python - "$TRANSITIONS_TMP" <<'PY'
+  "$PYTHON" - "$TRANSITIONS_TMP" <<'PY'
 import sys
 path = sys.argv[1]
 try:
@@ -119,7 +139,7 @@ PY
 }
 
 transition_summary_since() {
-  python - "$TRANSITIONS_TMP" "$1" <<'PY'
+  "$PYTHON" - "$TRANSITIONS_TMP" "$1" <<'PY'
 import json, sys
 path, start = sys.argv[1], int(sys.argv[2])
 seen_working = False
@@ -230,7 +250,7 @@ else
   }
 fi
 
-python - "$RAW_TMP" "$FIXTURE_OUT" <<'PY'
+"$PYTHON" - "$RAW_TMP" "$FIXTURE_OUT" <<'PY'
 import re
 import sys
 
@@ -254,7 +274,7 @@ with open(dst, "w", encoding="utf-8") as f:
     f.write(text)
 PY
 
-python - "$TRANSITIONS_TMP" "$TRANSITIONS_OUT" <<'PY'
+"$PYTHON" - "$TRANSITIONS_TMP" "$TRANSITIONS_OUT" <<'PY'
 import re
 import sys
 
