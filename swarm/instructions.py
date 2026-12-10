@@ -172,6 +172,9 @@ aiswarm tasks stop
   Assignee on the dep does not matter (In Progress, human, etc.). Link work with
   `backlog task edit TASK-NN --depends-on TASK-BLOCKER`. Park for a human:
   `backlog task edit TASK-NN -a human`. Cycles / missing dep ids still block.
+- **Not-before:** label `after:YYYY-MM-DDTHH:MM` (local time; also `…THH` or date) defers the task:
+  not claimed, not chased, not counted in `max_inflight` until then. `tasks once -D` lists deferred.
+  `backlog task edit TASK-NN --add-label after:2026-10-09T09:00`. Unparseable value blocks forever.
 - **Chase:** idle + still assigned + deps Done → short re-prompt until Done/unassign. Interval
   `min_chase_secs` (default = `poll_secs`).
 - Claim = In Progress + assignee `aiswarm:<session>:<pane>` before log delivery.

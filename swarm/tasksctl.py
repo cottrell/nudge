@@ -280,6 +280,38 @@ def task_categories(task: BacklogTask) -> set[str]:
     return {l[len(CAT_PREFIX):] for l in task.labels if l.startswith(CAT_PREFIX) and len(l) > len(CAT_PREFIX)}
 
 
+AFTER_PREFIX = "after:"
+_AFTER_FORMATS = ("%Y-%m-%dT%H:%M", "%Y-%m-%dT%H", "%Y-%m-%d")
+
+
+def task_not_before(labels: list | None) -> tuple[float, str] | None:
+    """Latest `after:<local time>` label as (epoch, raw). Unparseable → +inf (never ready)."""
+    best: tuple[float, str] | None = None
+    for raw in labels or []:
+        raw = str(raw)
+        if not raw.startswith(AFTER_PREFIX):
+            continue
+        val = raw[len(AFTER_PREFIX):].strip()
+        ts = float("inf")
+        for fmt in _AFTER_FORMATS:
+            try:
+                ts = time.mktime(time.strptime(val, fmt))
+                break
+            except ValueError:
+                pass
+        if best is None or ts > best[0]:
+            best = (ts, val)
+    return best
+
+
+def task_deferred(labels: list | None, now: float | None = None) -> str | None:
+    """Ready-time text if the task is not ready yet, else None."""
+    nb = task_not_before(labels)
+    if nb is None or nb[0] <= (time.time() if now is None else now):
+        return None
+    return nb[1] if nb[0] != float("inf") else f"{nb[1]} (unparseable)"
+
+
 def pane_serves_task(cfg: SwarmConfig, pane: str, task: BacklogTask) -> bool:
     """Task `cat:X` labels (all required) must be among the pane's categories."""
     need = task_categories(task)
@@ -1018,6 +1050,20 @@ def chase_assigned(
             continue
         if view.kind != "open" or not view.task or not tid:
             continue
+        assignments = dict(state.get("assignments") or {})
+        cur = dict(assignments.get(pane) or info or {})
+        ready_at = task_deferred(view.task.get("labels"), now)
+        if (cur.get("deferred_until") or None) != ready_at:
+            if ready_at:
+                cur["deferred_until"] = ready_at
+                print(f"deferred {tid} -> {cfg.session_name}:{pane} (after {ready_at})", file=sys.stderr)
+            else:
+                cur.pop("deferred_until", None)
+            assignments[pane] = cur
+            state["assignments"] = assignments
+            changed = True
+        if ready_at:
+            continue
         gate = dependency_gate(cfg, tid, cache=cache)
         if gate.blocked:
             assignments = dict(state.get("assignments") or {})
@@ -1299,7 +1345,10 @@ def _claim_new_onto_free(
     }
     candidates = [t for t in candidates if t.id not in assigned_ids]
     max_n = cfg.tasks.max_inflight
-    inflight = len(state.get("assignments") or {})
+    inflight = sum(
+        1 for info in (state.get("assignments") or {}).values()
+        if not (info or {}).get("deferred_until")
+    )
     cache = cache if cache is not None else {}
     preassigned = {
         assignee.strip().lower()
@@ -1477,6 +1526,15 @@ def dispatch_once(cfg: SwarmConfig, dry_run: bool = False) -> list[dict]:
     if dry_run:
         print_effective_tasks(cfg)
     tasks = list_candidate_tasks(cfg, unassigned_only=False)
+    # Not-before (`after:` label) is a ready filter on top of every other gate.
+    now = time.time()
+    deferred = [(t, r) for t in tasks if (r := task_deferred(t.labels, now))]
+    if deferred:
+        skip = {t.id for t, _ in deferred}
+        tasks = [t for t in tasks if t.id not in skip]
+        if dry_run:
+            for t, r in deferred:
+                print(f"deferred {t.id} until {r}: {t.title}")
     # Shared per-pass cache: dependency_gate/view_assignment/_task_or_none all key off
     # task id, so reconcile, chase, and claim-gating reuse one detail fetch per task.
     cache: dict[str, dict | None] = {}

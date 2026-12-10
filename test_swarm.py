@@ -5557,3 +5557,77 @@ def test_drain_comms_clear_waits_for_sustained_idle_and_does_not_batch_followup(
     # Next drain delivers the queued follow-up prompt
     pane_worker._drain_comms(session, f"{session}:0.0", "0.0", idle_secs=6.0, clear_idle_secs=5.0)
     assert sent == ["/clear", "aiswarm-send: from orch: next task"]
+
+
+def test_task_not_before_parses_after_labels():
+    ts = time.mktime(time.strptime("2026-10-09T09:30", "%Y-%m-%dT%H:%M"))
+    assert tasksctl.task_not_before(["x", "after:2026-10-09T09:30"]) == (ts, "2026-10-09T09:30")
+    assert tasksctl.task_deferred(["after:2026-10-09T09:30"], now=ts - 1) == "2026-10-09T09:30"
+    assert tasksctl.task_deferred(["after:2026-10-09T09:30"], now=ts) is None
+    assert tasksctl.task_deferred(["after:2026-10-09"], now=ts) is None
+    assert tasksctl.task_deferred(["after:soon"], now=ts) == "soon (unparseable)"
+    assert tasksctl.task_deferred(["cat:heavy"], now=ts) is None
+
+
+def _not_before_cfg(tmp_path: Path, monkeypatch, extra: str = ""):
+    bdir = _write_backlog_project(tmp_path)
+    cfg = load_config(write_config(tmp_path, f"""
+session_name: demo
+tasks:
+  backlog_dir: "{bdir}"
+  require_idle: false
+{extra}windows:
+  - window_name: grid
+    panes:
+      - shell_command: claude
+        nudge: {{agent: claude, monitor: true, categories: [heavy], tasks: {{enabled: true}}}}
+"""))
+    monkeypatch.setattr(type(cfg), "runtime_dir", property(lambda self: tmp_path / "rt" / self.session_name))
+    monkeypatch.setattr(tasksctl, "recover_assignments_from_backlog", lambda c, state, **kw: state)
+    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state: state)
+    monkeypatch.setattr(tasksctl, "pane_has_pending", lambda c, p: False)
+    return cfg
+
+
+def test_dispatch_skips_future_not_before_claims_past(tmp_path: Path, monkeypatch, capsys):
+    cfg = _not_before_cfg(tmp_path, monkeypatch)
+    now = time.time()
+    fut = time.strftime("%Y-%m-%dT%H:%M", time.localtime(now + 7200))
+    past = time.strftime("%Y-%m-%dT%H:%M", time.localtime(now - 7200))
+    rows = [
+        tasksctl.BacklogTask("TASK-1", "Future", "To Do", priority="HIGH", labels=[f"after:{fut}"]),
+        tasksctl.BacklogTask("TASK-2", "Blocked", "To Do", priority="HIGH", labels=[f"after:{past}"]),
+        tasksctl.BacklogTask("TASK-3", "Wrong cat", "To Do", priority="HIGH", labels=[f"after:{past}", "cat:light"]),
+        tasksctl.BacklogTask("TASK-4", "Past", "To Do", priority="LOW", labels=[f"after:{past}", "cat:heavy"]),
+    ]
+    details = {t.id: {"id": t.id, "title": t.title, "status": "To Do", "labels": t.labels, "dependencies": []} for t in rows}
+    details["TASK-2"]["dependencies"] = ["TASK-9"]
+    details["TASK-9"] = {"id": "TASK-9", "title": "Dep", "status": "In Progress", "dependencies": []}
+    monkeypatch.setattr(tasksctl, "list_candidate_tasks", lambda c, **kw: list(rows))
+    monkeypatch.setattr(tasksctl, "view_task_json", lambda c, tid: details[tid])
+    dry = tasksctl.dispatch_once(cfg, dry_run=True)
+    assert [a["task_id"] for a in dry] == ["TASK-4"]
+    assert f"deferred TASK-1 until {fut}: Future" in capsys.readouterr().out
+    monkeypatch.setattr(tasksctl, "claim_task", lambda c, tid, pane, dry_run=False: tasksctl.claim_assignee(c, pane))
+    monkeypatch.setattr(tasksctl, "deliver_task_prompt", lambda *a, **k: "evt")
+    monkeypatch.setattr(tasksctl, "deliver_clear_prompt", lambda *a, **k: None)
+    live = tasksctl.dispatch_once(cfg, dry_run=False)
+    assert [a["task_id"] for a in live] == ["TASK-4"]
+
+
+def test_deferred_assignment_not_chased_nor_counted_inflight(tmp_path: Path, monkeypatch):
+    cfg = _not_before_cfg(tmp_path, monkeypatch, "  max_inflight: 1\n")
+    fut = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() + 7200))
+    task = {"id": "TASK-1", "title": "Later", "status": "In Progress", "labels": [f"after:{fut}"],
+            "assignees": ["aiswarm:demo:0.0"], "dependencies": []}
+    monkeypatch.setattr(tasksctl, "view_task_json", lambda c, tid: task)
+    monkeypatch.setattr(tasksctl, "pane_ready_for_prompt", lambda c, p: True)
+    monkeypatch.setattr(tasksctl, "deliver_task_prompt", lambda *a, **k: pytest.fail("chased deferred task"))
+    state = {"assignments": {"0.0": {"task_id": "TASK-1", "assignee": "aiswarm:demo:0.0"}}}
+    assert tasksctl.chase_assigned(cfg, state, dry_run=False) == []
+    assert state["assignments"]["0.0"]["deferred_until"] == fut
+    rows = [tasksctl.BacklogTask("TASK-2", "Now", "To Do")]
+    monkeypatch.setattr(tasksctl, "free_task_panes", lambda c, s: ["0.1"])
+    monkeypatch.setattr(tasksctl, "_task_or_none", lambda c, tid, cache: {"id": "TASK-2", "status": "To Do", "dependencies": []})
+    acts = tasksctl._claim_new_onto_free(cfg, state, True, candidates=rows)
+    assert [a["task_id"] for a in acts] == ["TASK-2"]
