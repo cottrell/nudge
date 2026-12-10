@@ -5,7 +5,7 @@ status: Done
 assignee:
   - '@claude-0.1'
 created_date: '2026-08-07T09:35:00Z'
-updated_date: '2026-12-10T22:46:29Z'
+updated_date: '2026-12-10T22:56:39Z'
 labels: []
 dependencies: []
 references:
@@ -35,6 +35,8 @@ Scheduling is a ready-filter in the tasks dispatcher, not a babysit feature. A t
 Scope: this is about scheduling BACKLOG TASKS in the 'aiswarm tasks' dispatcher. It is NOT the comms-message scheduler: that is TASK-82 (aiswarm send --at), done. Use TASK-82 for timed reminders/nudges; use this only for deferring real backlog work. Reference: TASK-82.
 
 2026-12-04: Still parked. In practice, 'aiswarm send --at <time> any "work on TASK-123"' (TASK-82, done) already covers scheduling work on a backlog task. Only build native not-before filtering in 'aiswarm tasks' if Backlog.md adds a start-time field or a label-based dispatcher gate is genuinely needed.
+
+Review fixes (7b6e60d, from 0.0): (1) live claim loop did inflight=len(assignments), re-counting deferred; now inflight+=1 after saving claim. (2) chase_assigned no longer save_state on dry-run (also stops dry-run persisting blocked_* state). (3) entering deferral drops healthcheck probe and resets idle_chases so a stale probe cannot respawn/triage on first ready pass. Tests added for each.
 <!-- SECTION:NOTES:END -->
 
 ## Final Summary
