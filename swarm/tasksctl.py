@@ -1063,6 +1063,9 @@ def chase_assigned(
         if (cur.get("deferred_until") or None) != ready_at:
             if ready_at:
                 cur["deferred_until"] = ready_at
+                # A probe sent before deferral would time out while deferred.
+                cur.pop("healthcheck", None)
+                cur["idle_chases"] = 0
                 print(f"deferred {tid} -> {cfg.session_name}:{pane} (after {ready_at})", file=sys.stderr)
             else:
                 cur.pop("deferred_until", None)
@@ -1265,7 +1268,7 @@ def chase_assigned(
         actions.append(
             {"task_id": tid, "pane": pane, "event_id": event_id, "dry_run": dry_run, "chase": True}
         )
-    if changed:
+    if changed and not dry_run:
         save_state(cfg, state)
     return actions
 
@@ -1472,7 +1475,7 @@ def _claim_new_onto_free(
             state["assignments"] = assignments
             state["last_dispatch"] = time.strftime("%Y-%m-%dT%H:%M:%S")
             save_state(cfg, state)
-            inflight = len(assignments)
+            inflight += 1
             try:
                 event_id = deliver_task_prompt(
                     cfg, pane, prompt, dry_run=False,

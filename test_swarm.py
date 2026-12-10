@@ -5631,3 +5631,44 @@ def test_deferred_assignment_not_chased_nor_counted_inflight(tmp_path: Path, mon
     monkeypatch.setattr(tasksctl, "_task_or_none", lambda c, tid, cache: {"id": "TASK-2", "status": "To Do", "dependencies": []})
     acts = tasksctl._claim_new_onto_free(cfg, state, True, candidates=rows)
     assert [a["task_id"] for a in acts] == ["TASK-2"]
+
+
+def test_live_max_inflight_ignores_deferred_after_claim(tmp_path: Path, monkeypatch):
+    cfg = _not_before_cfg(tmp_path, monkeypatch, "  max_inflight: 2\n")
+    state = {"assignments": {"0.0": {"task_id": "TASK-1", "deferred_until": "2099-01-01T00:00"}}}
+    rows = [tasksctl.BacklogTask("TASK-2", "A", "To Do"), tasksctl.BacklogTask("TASK-3", "B", "To Do")]
+    monkeypatch.setattr(tasksctl, "free_task_panes", lambda c, s: ["0.1", "0.2"])
+    monkeypatch.setattr(tasksctl, "_task_or_none", lambda c, tid, cache: {"id": tid, "status": "To Do", "dependencies": []})
+    monkeypatch.setattr(tasksctl, "claim_task", lambda c, tid, pane, dry_run=False: tasksctl.claim_assignee(c, pane))
+    monkeypatch.setattr(tasksctl, "deliver_task_prompt", lambda *a, **k: "evt")
+    monkeypatch.setattr(tasksctl, "deliver_clear_prompt", lambda *a, **k: None)
+    dry = tasksctl._claim_new_onto_free(cfg, json.loads(json.dumps(state)), True, candidates=rows)
+    live = tasksctl._claim_new_onto_free(cfg, state, False, candidates=rows)
+    assert [a["task_id"] for a in live] == [a["task_id"] for a in dry] == ["TASK-2", "TASK-3"]
+
+
+def test_deferral_dry_run_not_persisted_and_drops_stale_healthcheck(tmp_path: Path, monkeypatch):
+    cfg = _not_before_cfg(tmp_path, monkeypatch)
+    fut = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() + 7200))
+    task = {"id": "TASK-1", "title": "Later", "status": "In Progress", "labels": [f"after:{fut}"],
+            "assignees": ["aiswarm:demo:0.0"], "dependencies": []}
+    monkeypatch.setattr(tasksctl, "view_task_json", lambda c, tid: task)
+    saved = []
+    monkeypatch.setattr(tasksctl, "save_state", lambda c, s: saved.append(json.loads(json.dumps(s))))
+    info = {"task_id": "TASK-1", "assignee": "aiswarm:demo:0.0", "idle_chases": 3,
+            "healthcheck": {"nonce": "n", "sent_at": time.time() - 99999}}
+    state = {"assignments": {"0.0": dict(info)}}
+    tasksctl.chase_assigned(cfg, state, dry_run=True)
+    assert saved == [] and state["assignments"]["0.0"]["deferred_until"] == fut
+    state = {"assignments": {"0.0": dict(info)}}
+    tasksctl.chase_assigned(cfg, state, dry_run=False)
+    cur = saved[-1]["assignments"]["0.0"]
+    assert "healthcheck" not in cur and cur["idle_chases"] == 0
+    # Ready again: no stale probe → no respawn/triage, just a chase.
+    task["labels"] = []
+    monkeypatch.setattr(tasksctl, "respawn_task_pane", lambda *a, **k: pytest.fail("respawned from stale probe"))
+    monkeypatch.setattr(tasksctl, "pane_ready_for_prompt", lambda c, p: True)
+    monkeypatch.setattr(tasksctl, "deliver_task_prompt", lambda *a, **k: "evt")
+    monkeypatch.setattr(tasksctl, "deliver_clear_prompt", lambda *a, **k: None)
+    acts = tasksctl.chase_assigned(cfg, {"assignments": saved[-1]["assignments"]}, dry_run=False)
+    assert [a["chase"] for a in acts] == [True]
