@@ -138,8 +138,7 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
         return []
     knobs = qs.Knobs(float(st["lead_h"]), float(st["util"]))
     if compute is None:
-        db = Path(os.environ.get("AISWARM_QUOTA_DB") or Path.home() / ".local/share/aiswarm/quota-history.db")
-        compute = lambda provs: qs.compute_all(provs, knobs, db, ttl=int(st["ttl"]))
+        compute = lambda provs: qs.compute_all(provs, knobs, qs.QUOTA_DB, ttl=int(st["ttl"]))
     results = compute(sorted({a for a, _ in agents.values()}))
     monitor = monitor or (lambda pane: query_monitor_state(cfg.session_name, pane))
     pending = pending or (lambda pane: has_pending(cfg.session_name, pane))

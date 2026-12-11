@@ -7,6 +7,7 @@ States: LOST if weekly_left > ceiling(now); RISK if weekly_left > util * ceiling
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from dataclasses import dataclass, asdict, field
@@ -19,6 +20,7 @@ PAIRS = {
     "agy": [],  # built from labels: <family>_weekly + <family>_five_hour
     "grok": [("weekly", None)],
 }
+QUOTA_DB = Path(os.environ.get("AISWARM_QUOTA_DB") or Path.home() / ".local/share/aiswarm/quota-history.db")
 DEFAULT_K = 12.5          # weekly pts per full short window (claude, measured Dec 2026)
 DEFAULT_WINDOW_H = 5.0
 MIN_GROUP_SESSION_DROP = 30.0
@@ -264,9 +266,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--ttl", type=int, default=600)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
-    providers = [{"antigravity": "agy"}.get(p, p) for p in a.provider] or list(PAIRS)
-    db = a.db or Path(__import__("os").environ.get("AISWARM_QUOTA_DB")
-                      or Path.home() / ".local/share/aiswarm/quota-history.db")
+    try:
+        from .common import QUOTA_AGENT_MAP
+    except ImportError:
+        from common import QUOTA_AGENT_MAP
+    providers = [QUOTA_AGENT_MAP.get(p, p) for p in a.provider] or list(PAIRS)
+    db = a.db or QUOTA_DB
     res = compute_all(providers, Knobs(a.lead, a.util, a.default_k), db, a.ttl, a.force)
     if a.json:
         print(json.dumps([s.to_dict() for s in res], indent=2))
