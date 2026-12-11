@@ -5699,3 +5699,42 @@ def test_deferral_dry_run_not_persisted_and_drops_stale_healthcheck(tmp_path: Pa
     monkeypatch.setattr(tasksctl, "deliver_clear_prompt", lambda *a, **k: None)
     acts = tasksctl.chase_assigned(cfg, {"assignments": saved[-1]["assignments"]}, dry_run=False)
     assert [a["chase"] for a in acts] == [True]
+
+
+def test_gate_command_substitutes_agy_family(tmp_path: Path, monkeypatch):
+    cfg = load_config(write_config(tmp_path, '''
+session_name: demo
+windows:
+  - window_name: grid
+    panes:
+      - shell_command: agy --model gemini-4
+        nudge:
+          agent: antigravity
+          monitor: true
+          tasks: {gate_command: "gate {agent} --family {family} {pane}"}
+      - shell_command: claude
+        nudge:
+          agent: claude
+          monitor: true
+          tasks: {gate_command: "gate {agent} --family {family}"}
+'''))
+    cmds = []
+    monkeypatch.setattr(tasksctl.subprocess, "run",
+                        lambda cmd, **k: cmds.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    assert tasksctl.pane_passes_gate(cfg, "0.0") and tasksctl.pane_passes_gate(cfg, "0.1")
+    assert cmds == ["gate antigravity --family gemini 0.0", "gate claude --family "]
+
+
+def test_process_running_treats_zombie_as_dead():
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        for _ in range(100):
+            if Path(f"/proc/{proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                break
+            time.sleep(0.02)
+        assert babysitctl.process_running(proc.pid) is False
+        assert babysitctl.process_running(os.getpid()) is True
+        assert tasksctl.process_running(proc.pid) is False
+        assert tasksctl.process_running(os.getpid()) is True
+    finally:
+        proc.wait()
