@@ -14,11 +14,11 @@ from pathlib import Path
 
 try:
     from . import quota_surplus as qs
-    from .common import (QUOTA_AGENT_MAP, get_pending_any, get_pending_broadcasts, get_pending_events,
+    from .common import (QUOTA_AGENT_MAP, agy_family, get_pending_any, get_pending_broadcasts, get_pending_events,
                          log_send, query_monitor_state)
 except ImportError:
     import quota_surplus as qs
-    from common import (QUOTA_AGENT_MAP, get_pending_any, get_pending_broadcasts, get_pending_events,
+    from common import (QUOTA_AGENT_MAP, agy_family, get_pending_any, get_pending_broadcasts, get_pending_events,
                         log_send, query_monitor_state)
 
 DEFAULTS = {"enabled": True, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
@@ -53,12 +53,7 @@ def settings(cfg) -> dict:
 
 def pane_family(agent: str, command: str) -> str | None:
     """agy panes burn only their model family's quota; None = provider-level."""
-    if agent != "agy":
-        return None
-    low = (command or "").lower()
-    if "argon" in low:
-        return "argon"
-    return "claude_gpt" if ("claude" in low or "gpt" in low) else "gemini"
+    return agy_family(command) if agent == "agy" else None
 
 
 def at_risk(results: list[qs.Surplus], agent: str, command: str, now: float) -> qs.Surplus | None:
