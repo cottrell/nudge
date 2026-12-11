@@ -3,9 +3,9 @@ id: TASK-64
 title: Schedule backlog tasks (not-before ready filter in tasks dispatcher)
 status: Done
 assignee:
-  - '@claude-0.1'
+  - aiswarm:nudge:0.3
 created_date: '2026-08-07T09:35:00Z'
-updated_date: '2026-12-10T22:56:39Z'
+updated_date: '2026-12-11T01:12:26Z'
 labels: []
 dependencies: []
 references:
