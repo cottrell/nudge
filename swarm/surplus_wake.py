@@ -22,7 +22,7 @@ except ImportError:
                         log_send, query_monitor_state)
 
 DEFAULTS = {"enabled": True, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
-            "util": 0.75, "ping": True, "ttl": 1800}
+            "util": 0.75, "ping": True, "ttl": 1800, "min_burnable": 2.0}
 FILLER = [
     "add or tighten tests for recently changed code",
     "review the last ~10 commits for bugs; fix real ones",
@@ -154,8 +154,8 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
     pinged = set()
     for pane, (agent, command) in agents.items():
         s = at_risk(results, agent, command, now)
-        if s is None:
-            continue
+        if s is None or (s.ceiling_now is not None and s.ceiling_now < float(st["min_burnable"])):
+            continue  # nothing worth waking for
         key = (s.provider, s.family)
         if st.get("ping") and key not in pinged:
             pinged.add(key)

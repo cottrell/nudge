@@ -185,3 +185,14 @@ def test_agy_family_shared_helper():
     assert [common.agy_family(c) for c in ("agy -m gemini-4", "agy -m claude-opus", "agy -m gpt-6", "agy -m argon", "")] == \
         ["gemini", "claude_gpt", "claude_gpt", "argon", "gemini"]
     assert sw.pane_family("claude", "claude") is None
+
+
+def test_no_wake_when_almost_nothing_burnable(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
+    cfg = _cfg(tmp_path, [("0.0", "claude", "claude")])
+    r = _risk(state="LOST"); r.ceiling_now = 1.0
+    kw = dict(compute=lambda p: [r], monitor=lambda p: "idle",
+              pending=lambda p: False, send=lambda p, m: None, ping=lambda s: None)
+    assert sw.tick(cfg, {}, 1000.0, **kw) == []
+    r.ceiling_now = 2.5
+    assert len(sw.tick(cfg, {}, 1000.0, **kw)) == 1

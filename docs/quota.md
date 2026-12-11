@@ -57,6 +57,7 @@ surplus:            # top-level, all optional
   util: 0.75
   ping: true
   ttl: 1800         # quota cache TTL for probes
+  min_burnable: 2   # no wake when fewer weekly pts than this are still burnable
 ```
 
 ## quota-gate
