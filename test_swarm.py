@@ -5738,3 +5738,28 @@ def test_process_running_treats_zombie_as_dead():
         assert tasksctl.process_running(os.getpid()) is True
     finally:
         proc.wait()
+
+
+def test_inspect_swarms_zombie_worker_is_stopped(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    from topology import inspect_swarms
+    d = tmp_path / "z"
+    d.mkdir()
+    (d / "runtime.json").write_text(json.dumps({"session_name": "z", "panes": {"0.0": {}}}))
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        for _ in range(100):
+            if Path(f"/proc/{proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                break
+            time.sleep(0.02)
+        (d / "session_worker.pid").write_text(str(proc.pid))
+        real_run = subprocess.run
+        monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: SimpleNamespace(returncode=0)
+                            if cmd[:2] == ["tmux", "has-session"] else real_run(cmd, *a, **k))
+        (row,) = inspect_swarms(tmp_path)
+        assert (row["status"], row["worker"]) == ("tmux-only", "stopped")
+        (d / "session_worker.pid").write_text(str(os.getpid()))
+        (row,) = inspect_swarms(tmp_path)
+        assert (row["status"], row["worker"]) == ("active", "running")
+    finally:
+        proc.wait()
