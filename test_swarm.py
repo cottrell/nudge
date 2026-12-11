@@ -2914,7 +2914,7 @@ windows:
     monkeypatch.setattr(
         tasksctl,
         "view_assignment",
-        lambda c, p, tid: tasksctl.AssignmentView(
+        lambda c, p, tid, **kw: tasksctl.AssignmentView(
             "open",
             task={"id": tid, "title": "Stay busy", "status": "In Progress", "assignees": ["aiswarm:demo:0.0"]},
         ),
@@ -3377,7 +3377,7 @@ windows:
         tasksctl, "recover_assignments_from_backlog",
         lambda c, state, **kwargs: state,
     )
-    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state: state)
+    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state, **kw: state)
     monkeypatch.setattr(tasksctl, "pane_has_pending", lambda c, p: False)
     tasks = {
         "TASK-1": {"id": "TASK-1", "title": "Blocked", "status": "To Do", "dependencies": ["TASK-2"]},
@@ -3491,7 +3491,7 @@ windows:
         tasksctl, "recover_assignments_from_backlog",
         lambda c, state, **kwargs: state,
     )
-    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state: state)
+    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state, **kw: state)
     monkeypatch.setattr(
         tasksctl,
         "list_candidate_tasks",
@@ -3688,7 +3688,7 @@ windows:
     monkeypatch.setattr(
         tasksctl,
         "view_assignment",
-        lambda *a: tasksctl.AssignmentView("open", task={"id": "TASK-9", "title": "Stalled"}),
+        lambda *a, **kw: tasksctl.AssignmentView("open", task={"id": "TASK-9", "title": "Stalled"}),
     )
     monkeypatch.setattr(tasksctl, "dependency_gate", lambda *a, **k: tasksctl.DependencyGate(True, False))
     monkeypatch.setattr(tasksctl, "pane_ready_for_prompt", lambda *a: True)
@@ -3781,7 +3781,7 @@ windows:
     monkeypatch.setattr(
         tasksctl,
         "view_assignment",
-        lambda *a: tasksctl.AssignmentView("open", task={"id": "TASK-9", "title": "Stalled"}),
+        lambda *a, **kw: tasksctl.AssignmentView("open", task={"id": "TASK-9", "title": "Stalled"}),
     )
     monkeypatch.setattr(tasksctl, "dependency_gate", lambda *a, **k: tasksctl.DependencyGate(True, False))
     monkeypatch.setattr(tasksctl, "pane_ready_for_prompt", lambda *a: True)
@@ -3908,7 +3908,7 @@ windows:
     monkeypatch.setattr(
         tasksctl,
         "view_assignment",
-        lambda cfg, pane, task_id: tasksctl.AssignmentView(
+        lambda cfg, pane, task_id, **kw: tasksctl.AssignmentView(
             "open",
             task={"id": task_id, "title": "Example", "status": "To Do"},
         ),
@@ -5611,7 +5611,7 @@ tasks:
 """))
     monkeypatch.setattr(type(cfg), "runtime_dir", property(lambda self: tmp_path / "rt" / self.session_name))
     monkeypatch.setattr(tasksctl, "recover_assignments_from_backlog", lambda c, state, **kw: state)
-    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state: state)
+    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state, **kw: state)
     monkeypatch.setattr(tasksctl, "pane_has_pending", lambda c, p: False)
     return cfg
 
@@ -5699,3 +5699,67 @@ def test_deferral_dry_run_not_persisted_and_drops_stale_healthcheck(tmp_path: Pa
     monkeypatch.setattr(tasksctl, "deliver_clear_prompt", lambda *a, **k: None)
     acts = tasksctl.chase_assigned(cfg, {"assignments": saved[-1]["assignments"]}, dry_run=False)
     assert [a["chase"] for a in acts] == [True]
+
+
+def test_gate_command_substitutes_agy_family(tmp_path: Path, monkeypatch):
+    cfg = load_config(write_config(tmp_path, '''
+session_name: demo
+windows:
+  - window_name: grid
+    panes:
+      - shell_command: agy --model gemini-4
+        nudge:
+          agent: antigravity
+          monitor: true
+          tasks: {gate_command: "gate {agent} --family {family} {pane}"}
+      - shell_command: claude
+        nudge:
+          agent: claude
+          monitor: true
+          tasks: {gate_command: "gate {agent} --family {family}"}
+'''))
+    cmds = []
+    monkeypatch.setattr(tasksctl.subprocess, "run",
+                        lambda cmd, **k: cmds.append(cmd) or subprocess.CompletedProcess(cmd, 0))
+    assert tasksctl.pane_passes_gate(cfg, "0.0") and tasksctl.pane_passes_gate(cfg, "0.1")
+    assert cmds == ["gate antigravity --family gemini 0.0", "gate claude --family "]
+
+
+def test_process_running_treats_zombie_as_dead():
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        for _ in range(100):
+            if Path(f"/proc/{proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                break
+            time.sleep(0.02)
+        assert babysitctl.process_running(proc.pid) is False
+        assert babysitctl.process_running(os.getpid()) is True
+        assert tasksctl.process_running(proc.pid) is False
+        assert tasksctl.process_running(os.getpid()) is True
+    finally:
+        proc.wait()
+
+
+def test_inspect_swarms_zombie_worker_is_stopped(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    from topology import inspect_swarms
+    d = tmp_path / "z"
+    d.mkdir()
+    (d / "runtime.json").write_text(json.dumps({"session_name": "z", "panes": {"0.0": {}}}))
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    try:
+        for _ in range(100):
+            if Path(f"/proc/{proc.pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z":
+                break
+            time.sleep(0.02)
+        (d / "session_worker.pid").write_text(str(proc.pid))
+        real_run = subprocess.run
+        monkeypatch.setattr(subprocess, "run", lambda cmd, *a, **k: SimpleNamespace(returncode=0)
+                            if cmd[:2] == ["tmux", "has-session"] else real_run(cmd, *a, **k))
+        (row,) = inspect_swarms(tmp_path)
+        assert (row["status"], row["worker"]) == ("tmux-only", "stopped")
+        (d / "session_worker.pid").write_text(str(os.getpid()))
+        (row,) = inspect_swarms(tmp_path)
+        assert (row["status"], row["worker"]) == ("active", "running")
+    finally:
+        proc.wait()

@@ -293,7 +293,6 @@ def stop_workers(cfg: SwarmConfig, dry_run: bool) -> None:
 
 # Backwards-compatible API names; these never create per-pane Python processes.
 def start(cfg: SwarmConfig, dry_run: bool) -> None: apply_babysit(cfg, dry_run)
-def start_comms(cfg: SwarmConfig, dry_run: bool) -> None: ensure_workers(cfg, dry_run)
 def stop(cfg: SwarmConfig, dry_run: bool) -> None: stop_workers(cfg, dry_run)
 
 

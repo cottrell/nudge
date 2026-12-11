@@ -147,12 +147,10 @@ def is_group_enabled(cfg: SwarmConfig, now: float | None = None) -> bool:
 
 def process_running(pid: int) -> bool:
     try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except (OSError, ProcessLookupError):
-        return False
+        from .babysitctl import process_running as alive
+    except ImportError:
+        from babysitctl import process_running as alive
+    return alive(pid)
 
 
 def _read_pid(path: Path) -> int:
@@ -574,11 +572,6 @@ def format_task_snapshot(task: dict) -> str:
     return "\n".join(lines).strip()
 
 
-def view_task_plain(cfg: SwarmConfig, task_id: str) -> str:
-    """Snapshot text for dispatch prompt (backed by --json, not --plain scrape)."""
-    return format_task_snapshot(view_task_json(cfg, task_id))
-
-
 def claim_task(cfg: SwarmConfig, task_id: str, pane: str, dry_run: bool = False) -> str:
     """Claim task via backlog CLI. Returns assignee string used."""
     assignee = claim_assignee(cfg, pane)
@@ -935,17 +928,6 @@ def _clear_assignment(state: dict, pane: str, task_id: str, reason: str) -> None
     state["assignments"] = assignments
 
 
-def _call_view_assignment(cfg: SwarmConfig, pane: str, task_id: str | None, cache: dict | None) -> AssignmentView:
-    import inspect
-    try:
-        sig = inspect.signature(view_assignment)
-        if "cache" in sig.parameters:
-            return view_assignment(cfg, pane, task_id, cache=cache)
-    except Exception:
-        pass
-    return view_assignment(cfg, pane, task_id)
-
-
 def reconcile_assignments(
     cfg: SwarmConfig, state: dict, *, cache: dict[str, dict | None] | None = None
 ) -> dict:
@@ -955,7 +937,7 @@ def reconcile_assignments(
     changed = False
     for pane, info in list(assignments.items()):
         tid = (info or {}).get("task_id")
-        view = _call_view_assignment(cfg, pane, tid, cache)
+        view = view_assignment(cfg, pane, tid, cache=cache)
         if view.kind in ("done", "missing", "unassigned", "empty"):
             _clear_assignment(state, pane, tid or "", view.reason or view.kind)
             changed = True
@@ -1050,7 +1032,7 @@ def chase_assigned(
     cache = cache if cache is not None else {}
     for pane, info in list((state.get("assignments") or {}).items()):
         tid = (info or {}).get("task_id")
-        view = _call_view_assignment(cfg, pane, tid, cache)
+        view = view_assignment(cfg, pane, tid, cache=cache)
         if view.kind in ("done", "missing", "unassigned", "empty"):
             _clear_assignment(state, pane, tid or "", view.reason or view.kind)
             changed = True
@@ -1507,28 +1489,6 @@ def _claim_new_onto_free(
     return actions
 
 
-def _call_reconcile_assignments(cfg: SwarmConfig, state: dict, cache: dict | None) -> dict:
-    import inspect
-    try:
-        sig = inspect.signature(reconcile_assignments)
-        if "cache" in sig.parameters:
-            return reconcile_assignments(cfg, state, cache=cache)
-    except Exception:
-        pass
-    return reconcile_assignments(cfg, state)
-
-
-def _call_chase_assigned(cfg: SwarmConfig, state: dict, dry_run: bool, cache: dict | None) -> list[dict]:
-    import inspect
-    try:
-        sig = inspect.signature(chase_assigned)
-        if "cache" in sig.parameters:
-            return chase_assigned(cfg, state, dry_run=dry_run, cache=cache)
-    except Exception:
-        pass
-    return chase_assigned(cfg, state, dry_run=dry_run)
-
-
 def dispatch_once(cfg: SwarmConfig, dry_run: bool = False) -> list[dict]:
     """One pass: recover lost assignments → reconcile → chase open work → claim new unassigned work."""
     validate_tasks_config(cfg)
@@ -1551,8 +1511,8 @@ def dispatch_once(cfg: SwarmConfig, dry_run: bool = False) -> list[dict]:
     state = recover_assignments_from_backlog(
         cfg, load_state(cfg), dry_run=dry_run, tasks=tasks
     )
-    state = _call_reconcile_assignments(cfg, state, cache)
-    actions = _call_chase_assigned(cfg, state, dry_run, cache)
+    state = reconcile_assignments(cfg, state, cache=cache)
+    actions = chase_assigned(cfg, state, dry_run=dry_run, cache=cache)
     if not dry_run:
         state = load_state(cfg)
     # unassigned_only filter uses list-row assignees; no detail fetch needed here.

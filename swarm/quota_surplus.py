@@ -7,6 +7,7 @@ States: LOST if weekly_left > ceiling(now); RISK if weekly_left > util * ceiling
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from dataclasses import dataclass, asdict, field
@@ -19,6 +20,7 @@ PAIRS = {
     "agy": [],  # built from labels: <family>_weekly + <family>_five_hour
     "grok": [("weekly", None)],
 }
+QUOTA_DB = Path(os.environ.get("AISWARM_QUOTA_DB") or Path.home() / ".local/share/aiswarm/quota-history.db")
 DEFAULT_K = 12.5          # weekly pts per full short window (claude, measured Dec 2026)
 DEFAULT_WINDOW_H = 5.0
 MIN_GROUP_SESSION_DROP = 30.0
@@ -48,6 +50,8 @@ class Surplus:
     deadline_ts: int
     weekly_reset_ts: int
     notes: list[str] = field(default_factory=list)
+    short_pct: float | None = None
+    short_reset_ts: int = 0
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -186,9 +190,14 @@ def surplus_for(provider: str, limits: list[dict], rows: list[tuple[int, str, fl
             continue
         family = weekly.removesuffix("_weekly") if weekly != "weekly" else provider
         sl = by_label.get(short) if short else None
+        assumed_fresh = False
         if short and sl is None:
             if provider == "agy" and family == "argon":
                 short = None  # argon has no short window
+            elif provider == "claude":
+                # Seen live: claude omits `session` right after a window resets, before the next starts.
+                sl = {"label": short, "pct": 100, "reset_ts": 0}
+                assumed_fresh = True
             else:
                 out.append(Surplus(provider=provider, family=family, state="UNKNOWN", weekly_left=float(wl.get("pct", 0)),
                                    ceiling_now=None, ceiling_lead=None, k=None, k_source="none", window_h=DEFAULT_WINDOW_H,
@@ -204,8 +213,12 @@ def surplus_for(provider: str, limits: list[dict], rows: list[tuple[int, str, fl
                 k = knobs.default_k
         sl_pct = float(sl.get("pct", 100)) if (short and sl) else None
         sl_reset = int(sl.get("reset_ts") or 0) if (short and sl) else 0
-        out.append(evaluate(provider, family, float(wl.get("pct", 0)), int(wl.get("reset_ts") or 0),
-                            sl_pct, sl_reset, k, k_source, DEFAULT_WINDOW_H, knobs, now=now))
+        res = evaluate(provider, family, float(wl.get("pct", 0)), int(wl.get("reset_ts") or 0),
+                       sl_pct, sl_reset, k, k_source, DEFAULT_WINDOW_H, knobs, now=now)
+        res.short_pct, res.short_reset_ts = sl_pct, sl_reset
+        if assumed_fresh:
+            res.notes.append(f"no {short} limit reported; assumed unstarted window")
+        out.append(res)
     return out
 
 
@@ -253,9 +266,12 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--ttl", type=int, default=600)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
-    providers = [{"antigravity": "agy"}.get(p, p) for p in a.provider] or list(PAIRS)
-    db = a.db or Path(__import__("os").environ.get("AISWARM_QUOTA_DB")
-                      or Path.home() / ".local/share/aiswarm/quota-history.db")
+    try:
+        from .common import QUOTA_AGENT_MAP
+    except ImportError:
+        from common import QUOTA_AGENT_MAP
+    providers = [QUOTA_AGENT_MAP.get(p, p) for p in a.provider] or list(PAIRS)
+    db = a.db or QUOTA_DB
     res = compute_all(providers, Knobs(a.lead, a.util, a.default_k), db, a.ttl, a.force)
     if a.json:
         print(json.dumps([s.to_dict() for s in res], indent=2))

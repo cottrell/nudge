@@ -47,7 +47,7 @@ def test_missing_short_limit():
     now = ts("2026-12-10T00:00")
     wk = {"label": "weekly", "pct": 50, "reset_ts": int(now + 3600)}
     (c,) = qs.surplus_for("claude", [wk], [], qs.Knobs(), now=now)
-    assert c.state == "UNKNOWN"
+    assert c.state != "UNKNOWN" and c.short_pct == 100 and "assumed unstarted" in " ".join(c.notes)
     (a,) = qs.surplus_for("agy", [dict(wk, label="argon_weekly")], [], qs.Knobs(), now=now)
     assert a.state == "OK" and a.family == "argon"
     (g,) = qs.surplus_for("agy", [dict(wk, label="gemini_weekly")], [], qs.Knobs(), now=now)
@@ -144,3 +144,55 @@ def test_ping_failure_does_not_block_wake(tmp_path, monkeypatch):
                    pending=lambda p: False, send=lambda p, m: sent.append((p, m)), ping=boom)
     assert len(acts) == 2
     assert "TASK-1" in sent[0][1] and "TASK-1" not in sent[1][1]  # distinct filler per pane
+
+
+def test_no_wake_when_short_window_exhausted(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
+    cfg = _cfg(tmp_path, [("0.0", "claude", "claude")])
+    r = _risk(state="LOST"); r.short_pct, r.short_reset_ts = 0, 2000
+    kw = dict(compute=lambda p: [r], monitor=lambda p: "idle",
+              pending=lambda p: False, send=lambda p, m: None, ping=lambda s: None)
+    assert sw.tick(cfg, {}, 1000.0, **kw) == []
+    assert len(sw.tick(cfg, {}, 2001.0, **kw)) == 1  # stale 0% sample: window already reset
+    r.short_reset_ts = 0
+    assert sw.tick(cfg, {}, 1000.0, **kw) == []  # unknown reset: stay blocked
+    r.short_pct = 5
+    assert len(sw.tick(cfg, {}, 1000.0, **kw)) == 1
+
+
+def test_has_pending_sees_direct_broadcast_and_any(monkeypatch):
+    import random
+    import shutil
+    import common
+    sess = f"surplus-pending-{random.randint(10**6, 10**7)}"
+    try:
+        common.init_comms_db(sess)
+        assert sw.has_pending(sess, "0.0") is False
+        common.log_send(sess, "0.1", "other pane")
+        assert sw.has_pending(sess, "0.0") is False
+        common.log_broadcast(sess, "all")
+        assert sw.has_pending(sess, "0.0") is True
+        common.advance_broadcast_cursor(sess, "0.0", 10**6)
+        assert sw.has_pending(sess, "0.0") is False
+        common.log_any(sess, "anyone")
+        assert sw.has_pending(sess, "0.0") is True
+    finally:
+        shutil.rmtree(common._comms_db_path(sess).parent, ignore_errors=True)
+
+
+def test_agy_family_shared_helper():
+    import common
+    assert [common.agy_family(c) for c in ("agy -m gemini-4", "agy -m claude-opus", "agy -m gpt-6", "agy -m argon", "")] == \
+        ["gemini", "claude_gpt", "claude_gpt", "argon", "gemini"]
+    assert sw.pane_family("claude", "claude") is None
+
+
+def test_no_wake_when_almost_nothing_burnable(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
+    cfg = _cfg(tmp_path, [("0.0", "claude", "claude")])
+    r = _risk(state="LOST"); r.ceiling_now = 1.0
+    kw = dict(compute=lambda p: [r], monitor=lambda p: "idle",
+              pending=lambda p: False, send=lambda p, m: None, ping=lambda s: None)
+    assert sw.tick(cfg, {}, 1000.0, **kw) == []
+    r.ceiling_now = 2.5
+    assert len(sw.tick(cfg, {}, 1000.0, **kw)) == 1

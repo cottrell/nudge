@@ -14,7 +14,6 @@ from pathlib import Path
 
 try:
     from .common import (
-        AGENT_STATS_CMD,
         ROOT_DIR,
         SHELL_NAMES,
         SWARM_CLI,
@@ -53,7 +52,6 @@ try:
 except ImportError:
     # direct script fallback
     from common import (
-        AGENT_STATS_CMD,
         ROOT_DIR,
         SHELL_NAMES,
         SWARM_CLI,
@@ -104,10 +102,6 @@ def _window_pane_count(session_name: str, window_name: str) -> int:
     if proc.returncode != 0:
         return 0
     return len([line for line in proc.stdout.splitlines() if line.strip()])
-
-
-def socket_path(cfg: SwarmConfig, pane: str) -> str:
-    return f"/tmp/{cfg.session_name}_{pane}.sock"
 
 
 def _ensure_window(
@@ -205,10 +199,6 @@ def _query_monitor(cfg: SwarmConfig, pane: str) -> dict:
     if 'state' not in data and 'status' not in data:
         return {'state': 'unparseable'}
     return data
-
-
-def monitor_state(cfg: SwarmConfig, pane: str) -> str:
-    return query_monitor_state(cfg.session_name, pane)
 
 
 def ensure_monitor(cfg: SwarmConfig, pane: str, agent: str, dry_run: bool) -> None:
@@ -1026,11 +1016,6 @@ def av_usage_lines(report: dict, recent_minutes: int = 0, title: str | None = No
     return lines
 
 
-def print_av_usage(report: dict, recent_minutes: int = 0, title: str | None = None) -> None:
-    lines = av_usage_lines(report, recent_minutes, title)
-    print("\n".join(lines))
-
-
 def watch_av_usage(agents: list[str] | None, recent_minutes: int = 0, interval: float = 30.0) -> None:
     """Watch loop for av-usage. Re-fetches each cycle so it works with polling."""
     try:
@@ -1228,9 +1213,7 @@ def inspect_swarms(runtime_root: Path | None = None) -> list[dict]:
         worker_alive = False
         if worker_pid_file.exists():
             try:
-                pid = int(worker_pid_file.read_text().strip())
-                os.kill(pid, 0)
-                worker_alive = True
+                worker_alive = babysit_process_running(int(worker_pid_file.read_text().strip()))
             except (OSError, ValueError):
                 worker_alive = False
 

@@ -14,15 +14,15 @@ from pathlib import Path
 
 try:
     from . import quota_surplus as qs
-    from .common import (QUOTA_AGENT_MAP, get_pending_any, get_pending_broadcasts, get_pending_events,
+    from .common import (QUOTA_AGENT_MAP, agy_family, get_pending_any, get_pending_broadcasts, get_pending_events,
                          log_send, query_monitor_state)
 except ImportError:
     import quota_surplus as qs
-    from common import (QUOTA_AGENT_MAP, get_pending_any, get_pending_broadcasts, get_pending_events,
+    from common import (QUOTA_AGENT_MAP, agy_family, get_pending_any, get_pending_broadcasts, get_pending_events,
                         log_send, query_monitor_state)
 
 DEFAULTS = {"enabled": True, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
-            "util": 0.75, "ping": True, "ttl": 1800}
+            "util": 0.75, "ping": True, "ttl": 1800, "min_burnable": 2.0}
 FILLER = [
     "add or tighten tests for recently changed code",
     "review the last ~10 commits for bugs; fix real ones",
@@ -53,19 +53,16 @@ def settings(cfg) -> dict:
 
 def pane_family(agent: str, command: str) -> str | None:
     """agy panes burn only their model family's quota; None = provider-level."""
-    if agent != "agy":
-        return None
-    low = (command or "").lower()
-    if "argon" in low:
-        return "argon"
-    return "claude_gpt" if ("claude" in low or "gpt" in low) else "gemini"
+    return agy_family(command) if agent == "agy" else None
 
 
-def at_risk(results: list[qs.Surplus], agent: str, command: str) -> qs.Surplus | None:
+def at_risk(results: list[qs.Surplus], agent: str, command: str, now: float) -> qs.Surplus | None:
     fam = pane_family(agent, command)
     for s in results:
         if s.provider != agent or s.state not in ("RISK", "LOST"):
             continue
+        if s.short_pct is not None and s.short_pct <= 0 and (not s.short_reset_ts or s.short_reset_ts > now):
+            continue  # short window exhausted: the pane cannot work until it resets
         if fam is None or s.family == fam:
             return s
     return None
@@ -141,8 +138,7 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
         return []
     knobs = qs.Knobs(float(st["lead_h"]), float(st["util"]))
     if compute is None:
-        db = Path(os.environ.get("AISWARM_QUOTA_DB") or Path.home() / ".local/share/aiswarm/quota-history.db")
-        compute = lambda provs: qs.compute_all(provs, knobs, db, ttl=int(st["ttl"]))
+        compute = lambda provs: qs.compute_all(provs, knobs, qs.QUOTA_DB, ttl=int(st["ttl"]))
     results = compute(sorted({a for a, _ in agents.values()}))
     monitor = monitor or (lambda pane: query_monitor_state(cfg.session_name, pane))
     pending = pending or (lambda pane: has_pending(cfg.session_name, pane))
@@ -153,13 +149,13 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
     # busy_panes: set, or callable re-read right before each send (dispatcher runs concurrently).
     busy = busy_panes if callable(busy_panes) else (lambda: busy_panes or set())
     # Slow lookup first, so the idle/pending/assignment checks sit right before the send.
-    tasks = filler_tasks(cfg) if any(at_risk(results, a, c) for a, c in agents.values()) else []
+    tasks = filler_tasks(cfg) if any(at_risk(results, a, c, now) for a, c in agents.values()) else []
     actions = []
     pinged = set()
     for pane, (agent, command) in agents.items():
-        s = at_risk(results, agent, command)
-        if s is None:
-            continue
+        s = at_risk(results, agent, command, now)
+        if s is None or (s.ceiling_now is not None and s.ceiling_now < float(st["min_burnable"])):
+            continue  # nothing worth waking for
         key = (s.provider, s.family)
         if st.get("ping") and key not in pinged:
             pinged.add(key)

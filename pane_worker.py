@@ -16,10 +16,10 @@ _ROOT_DIR = Path(__file__).resolve().parent
 _TMUX_SEND = _ROOT_DIR / "tmux-send"
 try:
     sys.path.insert(0, str(_ROOT_DIR / "swarm"))
-    from common import QUOTA_AGENT_MAP, get_cached_provider_usage, query_monitor_socket
+    from common import QUOTA_AGENT_MAP, agy_family, get_cached_provider_usage, query_monitor_socket
 except Exception:
     get_cached_provider_usage = None
-    from common import QUOTA_AGENT_MAP, query_monitor_socket
+    from common import QUOTA_AGENT_MAP, agy_family, query_monitor_socket
 
 _quota_refresh: set[str] = set()
 _quota_lock = threading.Lock()
@@ -246,22 +246,12 @@ def _write_state(path: str | None, target: str, interval: int, state: str, actio
     tmp = dest.with_suffix(".tmp"); tmp.write_text(json.dumps(out) + "\n"); tmp.replace(dest)
 
 
-def _agy_family(command: str) -> str:
-    """Which agy quota group this pane's model belongs to."""
-    low = (command or "").lower()
-    if "argon" in low:
-        return "argon"
-    if "claude" in low or "gpt" in low:
-        return "claude_gpt"
-    return "gemini"
-
-
 def _own_family_limits(agent: str, command: str, limits: list) -> list:
     """agy reports three independent families; another family's full or empty
     window must not pace this pane. Unmatched labels fall back to all."""
     if agent != "agy":
         return limits
-    prefix = _agy_family(command) + "_"
+    prefix = agy_family(command) + "_"
     mine = [x for x in limits if str(x.get("label", "")).startswith(prefix)]
     return mine or limits
 
