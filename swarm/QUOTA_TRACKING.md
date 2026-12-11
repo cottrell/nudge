@@ -31,7 +31,7 @@ Shows:
 python3 swarm/cli-quota.py sample
 ```
 
-Polls all providers and records current quota state to history database at `/tmp/nudge-quota-history.db`.
+Polls all providers and records current quota state to history database at `~/.local/share/aiswarm/quota-history.db` (override: `$AISWARM_QUOTA_DB` or `--db`).
 
 ### Continuous Monitoring
 ```bash
@@ -48,7 +48,7 @@ The system tracks distinct quota windows per provider:
 
 | Provider | Windows | Reset Period |
 |----------|---------|--------------|
-| **Claude** | session, weekly | ~9h session, ~7d weekly |
+| **Claude** | session, weekly | 5h session, 7d weekly |
 | **Codex** | 5h, weekly | ~5h, ~7d |
 | **Antigravity** | claude_gpt_5h, claude_gpt_weekly, gemini_5h, gemini_weekly | ~5h, ~7d |
 
@@ -71,7 +71,7 @@ hours_until_exhausted = current_remaining / consumption_rate
 ```
 
 - **EMA factor α = 0.30** — 30% weight on new sample, 70% on history (smooths volatility)
-- Reads 24h of history from `/tmp/nudge-quota-history.db`
+- Reads 24h of history from the history DB
 - Handles irregular sampling intervals
 
 ### 4. **Bottleneck Identification**
@@ -86,7 +86,7 @@ Sorted by ETA to show which quota blocks you first.
 
 ### Babysit Loop
 
-Nudge pacing does not call this sampler. Record history with `python3 swarm/cli-quota.py sample` on whatever schedule you want. Swarm config is `.aiswarm/config.yaml`.
+Nudge pacing does not call this sampler. Record history with `make install-quota-timer` (systemd user timer `aiswarm-quota.timer`) or `aiswarm-quota sample`. `aiswarm quota surplus` reads the same DB (see `docs/quota.md`). Swarm config is `.aiswarm/config.yaml`.
 
 ### Status Line Integration
 Read `/tmp/nudge-quota-forecast.json` in your tmux status line:
