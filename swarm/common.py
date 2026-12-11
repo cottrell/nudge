@@ -1586,6 +1586,14 @@ def get_agents_from_config(cfg: SwarmConfig) -> list[str]:
 QUOTA_AGENT_MAP = {"antigravity": "agy"}
 
 
+def agy_family(command: str) -> str:
+    """Which agy quota family (gemini, claude_gpt, argon) a pane's model draws from."""
+    low = (command or "").lower()
+    if "argon" in low:
+        return "argon"
+    return "claude_gpt" if ("claude" in low or "gpt" in low) else "gemini"
+
+
 # --- global agent provider quota caching ---
 
 def strip_ansi(text: str) -> str:

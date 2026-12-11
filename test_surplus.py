@@ -149,7 +149,12 @@ def test_ping_failure_does_not_block_wake(tmp_path, monkeypatch):
 def test_no_wake_when_short_window_exhausted(tmp_path, monkeypatch):
     monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
     cfg = _cfg(tmp_path, [("0.0", "claude", "claude")])
-    r = _risk(state="LOST"); r.short_pct = 0
-    acts = sw.tick(cfg, {}, 1000.0, compute=lambda p: [r], monitor=lambda p: "idle",
-                   pending=lambda p: False, send=lambda p, m: None, ping=lambda s: None)
-    assert acts == []
+    r = _risk(state="LOST"); r.short_pct, r.short_reset_ts = 0, 2000
+    kw = dict(compute=lambda p: [r], monitor=lambda p: "idle",
+              pending=lambda p: False, send=lambda p, m: None, ping=lambda s: None)
+    assert sw.tick(cfg, {}, 1000.0, **kw) == []
+    assert len(sw.tick(cfg, {}, 2001.0, **kw)) == 1  # stale 0% sample: window already reset
+    r.short_reset_ts = 0
+    assert sw.tick(cfg, {}, 1000.0, **kw) == []  # unknown reset: stay blocked
+    r.short_pct = 5
+    assert len(sw.tick(cfg, {}, 1000.0, **kw)) == 1

@@ -61,12 +61,12 @@ def pane_family(agent: str, command: str) -> str | None:
     return "claude_gpt" if ("claude" in low or "gpt" in low) else "gemini"
 
 
-def at_risk(results: list[qs.Surplus], agent: str, command: str) -> qs.Surplus | None:
+def at_risk(results: list[qs.Surplus], agent: str, command: str, now: float) -> qs.Surplus | None:
     fam = pane_family(agent, command)
     for s in results:
         if s.provider != agent or s.state not in ("RISK", "LOST"):
             continue
-        if s.short_pct is not None and s.short_pct <= 0:
+        if s.short_pct is not None and s.short_pct <= 0 and (not s.short_reset_ts or s.short_reset_ts > now):
             continue  # short window exhausted: the pane cannot work until it resets
         if fam is None or s.family == fam:
             return s
@@ -155,11 +155,11 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
     # busy_panes: set, or callable re-read right before each send (dispatcher runs concurrently).
     busy = busy_panes if callable(busy_panes) else (lambda: busy_panes or set())
     # Slow lookup first, so the idle/pending/assignment checks sit right before the send.
-    tasks = filler_tasks(cfg) if any(at_risk(results, a, c) for a, c in agents.values()) else []
+    tasks = filler_tasks(cfg) if any(at_risk(results, a, c, now) for a, c in agents.values()) else []
     actions = []
     pinged = set()
     for pane, (agent, command) in agents.items():
-        s = at_risk(results, agent, command)
+        s = at_risk(results, agent, command, now)
         if s is None:
             continue
         key = (s.provider, s.family)
