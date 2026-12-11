@@ -2914,7 +2914,7 @@ windows:
     monkeypatch.setattr(
         tasksctl,
         "view_assignment",
-        lambda c, p, tid: tasksctl.AssignmentView(
+        lambda c, p, tid, **kw: tasksctl.AssignmentView(
             "open",
             task={"id": tid, "title": "Stay busy", "status": "In Progress", "assignees": ["aiswarm:demo:0.0"]},
         ),
@@ -3377,7 +3377,7 @@ windows:
         tasksctl, "recover_assignments_from_backlog",
         lambda c, state, **kwargs: state,
     )
-    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state: state)
+    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state, **kw: state)
     monkeypatch.setattr(tasksctl, "pane_has_pending", lambda c, p: False)
     tasks = {
         "TASK-1": {"id": "TASK-1", "title": "Blocked", "status": "To Do", "dependencies": ["TASK-2"]},
@@ -3491,7 +3491,7 @@ windows:
         tasksctl, "recover_assignments_from_backlog",
         lambda c, state, **kwargs: state,
     )
-    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state: state)
+    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state, **kw: state)
     monkeypatch.setattr(
         tasksctl,
         "list_candidate_tasks",
@@ -3688,7 +3688,7 @@ windows:
     monkeypatch.setattr(
         tasksctl,
         "view_assignment",
-        lambda *a: tasksctl.AssignmentView("open", task={"id": "TASK-9", "title": "Stalled"}),
+        lambda *a, **kw: tasksctl.AssignmentView("open", task={"id": "TASK-9", "title": "Stalled"}),
     )
     monkeypatch.setattr(tasksctl, "dependency_gate", lambda *a, **k: tasksctl.DependencyGate(True, False))
     monkeypatch.setattr(tasksctl, "pane_ready_for_prompt", lambda *a: True)
@@ -3781,7 +3781,7 @@ windows:
     monkeypatch.setattr(
         tasksctl,
         "view_assignment",
-        lambda *a: tasksctl.AssignmentView("open", task={"id": "TASK-9", "title": "Stalled"}),
+        lambda *a, **kw: tasksctl.AssignmentView("open", task={"id": "TASK-9", "title": "Stalled"}),
     )
     monkeypatch.setattr(tasksctl, "dependency_gate", lambda *a, **k: tasksctl.DependencyGate(True, False))
     monkeypatch.setattr(tasksctl, "pane_ready_for_prompt", lambda *a: True)
@@ -3908,7 +3908,7 @@ windows:
     monkeypatch.setattr(
         tasksctl,
         "view_assignment",
-        lambda cfg, pane, task_id: tasksctl.AssignmentView(
+        lambda cfg, pane, task_id, **kw: tasksctl.AssignmentView(
             "open",
             task={"id": task_id, "title": "Example", "status": "To Do"},
         ),
@@ -5611,7 +5611,7 @@ tasks:
 """))
     monkeypatch.setattr(type(cfg), "runtime_dir", property(lambda self: tmp_path / "rt" / self.session_name))
     monkeypatch.setattr(tasksctl, "recover_assignments_from_backlog", lambda c, state, **kw: state)
-    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state: state)
+    monkeypatch.setattr(tasksctl, "reconcile_assignments", lambda c, state, **kw: state)
     monkeypatch.setattr(tasksctl, "pane_has_pending", lambda c, p: False)
     return cfg
 
