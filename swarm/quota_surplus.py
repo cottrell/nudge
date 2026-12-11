@@ -48,6 +48,8 @@ class Surplus:
     deadline_ts: int
     weekly_reset_ts: int
     notes: list[str] = field(default_factory=list)
+    short_pct: float | None = None
+    short_reset_ts: int = 0
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -186,9 +188,14 @@ def surplus_for(provider: str, limits: list[dict], rows: list[tuple[int, str, fl
             continue
         family = weekly.removesuffix("_weekly") if weekly != "weekly" else provider
         sl = by_label.get(short) if short else None
+        assumed_fresh = False
         if short and sl is None:
             if provider == "agy" and family == "argon":
                 short = None  # argon has no short window
+            elif provider == "claude":
+                # Seen live: claude omits `session` right after a window resets, before the next starts.
+                sl = {"label": short, "pct": 100, "reset_ts": 0}
+                assumed_fresh = True
             else:
                 out.append(Surplus(provider=provider, family=family, state="UNKNOWN", weekly_left=float(wl.get("pct", 0)),
                                    ceiling_now=None, ceiling_lead=None, k=None, k_source="none", window_h=DEFAULT_WINDOW_H,
@@ -204,8 +211,12 @@ def surplus_for(provider: str, limits: list[dict], rows: list[tuple[int, str, fl
                 k = knobs.default_k
         sl_pct = float(sl.get("pct", 100)) if (short and sl) else None
         sl_reset = int(sl.get("reset_ts") or 0) if (short and sl) else 0
-        out.append(evaluate(provider, family, float(wl.get("pct", 0)), int(wl.get("reset_ts") or 0),
-                            sl_pct, sl_reset, k, k_source, DEFAULT_WINDOW_H, knobs, now=now))
+        res = evaluate(provider, family, float(wl.get("pct", 0)), int(wl.get("reset_ts") or 0),
+                       sl_pct, sl_reset, k, k_source, DEFAULT_WINDOW_H, knobs, now=now)
+        res.short_pct, res.short_reset_ts = sl_pct, sl_reset
+        if assumed_fresh:
+            res.notes.append(f"no {short} limit reported; assumed unstarted window")
+        out.append(res)
     return out
 
 

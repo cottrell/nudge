@@ -36,7 +36,7 @@ Problem: weekly quota expires unspent while panes sit idle. The short window (cl
 - `ceiling_now`: weekly pts still burnable before reset. Rate model: at most one full short window (5h) per 5h. Current window = `k * min(headroom, time left / 5h)`; later windows `k` each, the last pro rata.
 - `ceiling_lead`: same, if work only starts after `--lead` hours (default 5).
 - `deadline`: latest start time where `util * ceiling` still covers `weekly_left`.
-- `state`: `LOST` if `weekly_left > ceiling_now`; `RISK` if `weekly_left > util * ceiling_lead` (`--util` 0.75 = fraction of the ceiling a real swarm burns); else `OK`. No short window (grok, agy argon) is never LOST. No weekly reset time, or missing short-window telemetry (claude, codex, agy gemini/claude_gpt) = `UNKNOWN`.
+- `state`: `LOST` if `weekly_left > ceiling_now`; `RISK` if `weekly_left > util * ceiling_lead` (`--util` 0.75 = fraction of the ceiling a real swarm burns); else `OK`. No short window (grok, agy argon) is never LOST. No weekly reset time, or missing short-window telemetry (codex, agy gemini/claude_gpt) = `UNKNOWN`. Claude omits `session` between windows, so a missing claude session counts as an unstarted full window.
 
 Exit code 3 if any RISK/LOST. Replaying Dec 4-10 claude history (`fixtures/quota_claude_2026-12-04_10.csv`, `test_surplus.py`): RISK Dec 9 08:10, LOST Dec 10 05:16.
 
@@ -44,7 +44,7 @@ Caveat: providers sometimes reset earlier than displayed (seen after hitting a l
 
 ## Wake-up
 
-`session_worker.py` calls `swarm/surplus_wake.py` every `poll_secs`. For each pane whose provider (agy: model family) is RISK/LOST, and that is monitor-idle, has no pending log message, and holds no tasks assignment, it sends one surplus prompt per `cooldown_secs`. Filler lookup runs first; idle, pending and tasks-assignment checks are re-read right before each send. Each woken pane gets a different unassigned To Do `filler` task that passes the dispatcher's `after:` and dependency gates (it must self-assign first), else one item from a fixed list (tests, review recent commits, doc drift, dead code, graphify). Runs even when babysit and tasks are off.
+`session_worker.py` calls `swarm/surplus_wake.py` every `poll_secs`. For each pane whose provider (agy: model family) is RISK/LOST, and that is monitor-idle, has no pending log message, and holds no tasks assignment, it sends one surplus prompt per `cooldown_secs`. Panes whose short window is at 0% are not woken (they cannot work until it resets). Filler lookup runs first; idle, pending and tasks-assignment checks are re-read right before each send. Each woken pane gets a different unassigned To Do `filler` task that passes the dispatcher's `after:` and dependency gates (it must self-assign first), else one item from a fixed list (tests, review recent commits, doc drift, dead code, graphify). Runs even when babysit and tasks are off.
 
 Probes run in a thread so the pane loop never blocks. One `phone-ping` per provider/family per weekly cycle (RISK and LOST are one episode), deduped across swarms by files in `~/.local/share/aiswarm/surplus/`.
 

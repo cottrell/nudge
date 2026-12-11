@@ -66,6 +66,8 @@ def at_risk(results: list[qs.Surplus], agent: str, command: str) -> qs.Surplus |
     for s in results:
         if s.provider != agent or s.state not in ("RISK", "LOST"):
             continue
+        if s.short_pct is not None and s.short_pct <= 0:
+            continue  # short window exhausted: the pane cannot work until it resets
         if fam is None or s.family == fam:
             return s
     return None
