@@ -115,22 +115,6 @@ def write_agents_block(agents_path: Path, name: str, dry_run: bool = False) -> s
     return action
 
 
-def remove_agents_block(agents_path: Path, dry_run: bool = False) -> bool:
-    """Remove managed block from AGENTS.md if present. Returns whether removed."""
-    if not agents_path.is_file():
-        return False
-    old = agents_path.read_text()
-    new, removed = remove_agents_text(old)
-    if not removed:
-        return False
-    if dry_run:
-        print(f"would remove AISWARM block: {agents_path}")
-        return True
-    agents_path.write_text(new)
-    print(f"removed AISWARM block: {agents_path}")
-    return True
-
-
 DEFAULT_AGENTS = ["codex", "claude", "antigravity", "grok"]
 
 WEIGHT_PROFILES: dict[str, dict[str, int]] = {

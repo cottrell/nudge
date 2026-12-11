@@ -1241,10 +1241,6 @@ def get_events(session_name: str, recipient: str | None = None, limit: int = 100
         return list(reversed(rows))
 
 
-def get_pending_count(session_name: str, recipient: str) -> int:
-    return len(get_pending_events(session_name, recipient))
-
-
 def get_pending_broadcasts(session_name: str, pane: str, due_only: bool = True):
     """Pending broadcast events, using a per-pane cursor for __broadcast__ so
     multiple panes don't interfere with each other's broadcast cursors."""
@@ -1353,59 +1349,6 @@ def _model_to_provider(model: str) -> str:
     if "kimi" in m:
         return "kimi"
     return "other"
-
-
-def get_agentsview_provider_usage(*, since: str | None = None, until: str | None = None, no_sync: bool = True) -> dict:
-    """Return provider-grouped usage from agentsview.
-
-    Uses agentsview usage daily --json (correct pricing from model_pricing).
-    "Provider" here means backend family (claude/codex/gemini/...) derived from model.
-    """
-    binp = _agentsview_bin()
-    argv = [binp, "usage", "daily", "--json"]
-    if since:
-        argv += ["--since", since]
-    if until:
-        argv += ["--until", until]
-    if no_sync:
-        argv += ["--no-sync"]
-    try:
-        proc = _subp.run(argv, check=False, stdout=_subp.PIPE, stderr=_subp.PIPE, text=True, timeout=30)
-    except FileNotFoundError:
-        return {"error": f"agentsview CLI not found (tried {binp})"}
-    if proc.returncode != 0:
-        return {"error": (proc.stderr or proc.stdout or "agentsview usage failed").strip()[:300]}
-    try:
-        data = json.loads(proc.stdout)
-    except Exception as e:
-        return {"error": f"parse json: {e}"}
-
-    provs: dict[str, dict] = {}
-    for day in data.get("daily", []):
-        for mb in day.get("modelBreakdowns", []):
-            p = _model_to_provider(mb.get("modelName", ""))
-            if p not in provs:
-                provs[p] = {"cost": 0.0, "input_tokens": 0, "output_tokens": 0, "cache_creation_tokens": 0, "cache_read_tokens": 0, "models": set()}
-            provs[p]["cost"] += mb.get("cost") or 0.0
-            provs[p]["input_tokens"] += mb.get("inputTokens") or 0
-            provs[p]["output_tokens"] += mb.get("outputTokens") or 0
-            provs[p]["cache_creation_tokens"] += mb.get("cacheCreationTokens") or 0
-            provs[p]["cache_read_tokens"] += mb.get("cacheReadTokens") or 0
-            if mb.get("modelName"):
-                provs[p]["models"].add(mb["modelName"])
-    for p in provs:
-        provs[p]["models"] = sorted(provs[p].pop("models"))
-    return {
-        "date_range": {"from": data.get("from") or since, "to": data.get("to") or until},
-        "providers": provs,
-        "totals": data.get("totals", {}),
-        "raw": {"sessionCounts": data.get("sessionCounts"), "agentTotals": data.get("agentTotals")},
-    }
-
-
-def get_agentsview_today_provider_usage() -> dict:
-    today = _dt.date.today().isoformat()
-    return get_agentsview_provider_usage(since=today, until=today)
 
 
 def get_agentsview_recent_tokens(minutes: int = 5, agents: list[str] | None = None) -> dict:
@@ -1552,48 +1495,6 @@ def get_agentsview_all_agents() -> list[str]:
         return names
     except Exception:
         return []
-
-
-def get_agentsview_usage_summary(
-    *, agents: list[str] | None = None, since: str | None = None, until: str | None = None
-) -> dict:
-    """Efficient query against the running agentsview server (one roundtrip).
-
-    If agents list given, server-side filter (comma joined). Uses the /api/v1/usage/summary
-    which returns agentTotals + daily with agentBreakdowns.
-    Falls back to CLI if server not reachable.
-    """
-    token = _read_agentsview_auth()
-    port = _find_agentsview_port()
-    if not token or not port:
-        # fallback to CLI path (may do multiple if per-agent needed)
-        joined = ",".join(agents) if agents else None
-        return get_agentsview_provider_usage(since=since, until=until)  # best effort, unfiltered for now
-
-    base = f"http://bleepblop:{port}"
-    params = {}
-    if since:
-        params["from"] = since
-    if until:
-        params["to"] = until
-    if agents:
-        # use normalized
-        normed = [normalize_agentsview_agent(a) for a in agents]
-        params["agent"] = ",".join(normed)
-
-    import urllib.request as _url
-    import urllib.parse as _parse
-
-    q = _parse.urlencode(params)
-    url = f"{base}/api/v1/usage/summary?{q}" if q else f"{base}/api/v1/usage/summary"
-    headers = {"Authorization": f"Bearer {token}"}
-    try:
-        req = _url.Request(url, headers=headers)
-        with _url.urlopen(req, timeout=8) as resp:
-            return json.loads(resp.read())
-    except Exception as e:
-        # fallback
-        return {"error": f"api query failed: {e}", "fallback": True}
 
 
 def _get_usage_for_agent_via_cli(agent: str, since: str, until: str) -> dict:

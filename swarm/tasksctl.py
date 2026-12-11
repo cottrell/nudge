@@ -572,11 +572,6 @@ def format_task_snapshot(task: dict) -> str:
     return "\n".join(lines).strip()
 
 
-def view_task_plain(cfg: SwarmConfig, task_id: str) -> str:
-    """Snapshot text for dispatch prompt (backed by --json, not --plain scrape)."""
-    return format_task_snapshot(view_task_json(cfg, task_id))
-
-
 def claim_task(cfg: SwarmConfig, task_id: str, pane: str, dry_run: bool = False) -> str:
     """Claim task via backlog CLI. Returns assignee string used."""
     assignee = claim_assignee(cfg, pane)
