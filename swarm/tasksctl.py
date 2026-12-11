@@ -147,12 +147,10 @@ def is_group_enabled(cfg: SwarmConfig, now: float | None = None) -> bool:
 
 def process_running(pid: int) -> bool:
     try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except (OSError, ProcessLookupError):
-        return False
+        from .babysitctl import process_running as alive
+    except ImportError:
+        from babysitctl import process_running as alive
+    return alive(pid)
 
 
 def _read_pid(path: Path) -> int:

@@ -1228,9 +1228,7 @@ def inspect_swarms(runtime_root: Path | None = None) -> list[dict]:
         worker_alive = False
         if worker_pid_file.exists():
             try:
-                pid = int(worker_pid_file.read_text().strip())
-                os.kill(pid, 0)
-                worker_alive = True
+                worker_alive = babysit_process_running(int(worker_pid_file.read_text().strip()))
             except (OSError, ValueError):
                 worker_alive = False
 
