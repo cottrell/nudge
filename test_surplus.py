@@ -158,3 +158,30 @@ def test_no_wake_when_short_window_exhausted(tmp_path, monkeypatch):
     assert sw.tick(cfg, {}, 1000.0, **kw) == []  # unknown reset: stay blocked
     r.short_pct = 5
     assert len(sw.tick(cfg, {}, 1000.0, **kw)) == 1
+
+
+def test_has_pending_sees_direct_broadcast_and_any(monkeypatch):
+    import random
+    import shutil
+    import common
+    sess = f"surplus-pending-{random.randint(10**6, 10**7)}"
+    try:
+        common.init_comms_db(sess)
+        assert sw.has_pending(sess, "0.0") is False
+        common.log_send(sess, "0.1", "other pane")
+        assert sw.has_pending(sess, "0.0") is False
+        common.log_broadcast(sess, "all")
+        assert sw.has_pending(sess, "0.0") is True
+        common.advance_broadcast_cursor(sess, "0.0", 10**6)
+        assert sw.has_pending(sess, "0.0") is False
+        common.log_any(sess, "anyone")
+        assert sw.has_pending(sess, "0.0") is True
+    finally:
+        shutil.rmtree(common._comms_db_path(sess).parent, ignore_errors=True)
+
+
+def test_agy_family_shared_helper():
+    import common
+    assert [common.agy_family(c) for c in ("agy -m gemini-4", "agy -m claude-opus", "agy -m gpt-6", "agy -m argon", "")] == \
+        ["gemini", "claude_gpt", "claude_gpt", "argon", "gemini"]
+    assert sw.pane_family("claude", "claude") is None
