@@ -192,19 +192,21 @@ def test_agy_family_shared_helper():
 
 
 def test_no_wake_when_almost_nothing_burnable(tmp_path, monkeypatch):
-    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
+    filler_calls = []
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: filler_calls.append(1) or [])
     cfg = _cfg(tmp_path, [("0.0", "claude", "claude")])
     r = _risk(state="LOST"); r.ceiling_now = 1.0
     pinged = []
     kw = dict(compute=lambda p: [r], monitor=lambda p: "idle",
               pending=lambda p: False, send=lambda p, m: None, ping=pinged.append)
     assert sw.tick(cfg, {}, 1000.0, **kw) == []
-    assert pinged == []  # no phone ping either when below min_burnable
+    assert pinged == [] and filler_calls == []  # no phone ping or backlog lookup below min_burnable
     r.ceiling_now = 2.5
     assert len(sw.tick(cfg, {}, 1000.0, **kw)) == 1
-    assert len(pinged) == 1
+    assert len(pinged) == 1 and len(filler_calls) == 1
     strict = _cfg(tmp_path, [("0.0", "claude", "claude")], "surplus:\n  min_burnable: 5.0\n")
     assert sw.tick(strict, {}, 1000.0, **kw) == []
+    assert len(filler_calls) == 1
 
 
 def test_filler_tasks_filters_deferred_blocked_and_caps(monkeypatch):

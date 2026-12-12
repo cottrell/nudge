@@ -56,13 +56,16 @@ def pane_family(agent: str, command: str) -> str | None:
     return agy_family(command) if agent == "agy" else None
 
 
-def at_risk(results: list[qs.Surplus], agent: str, command: str, now: float) -> qs.Surplus | None:
+def at_risk(results: list[qs.Surplus], agent: str, command: str, now: float,
+            min_burnable: float = 0.0) -> qs.Surplus | None:
     fam = pane_family(agent, command)
     for s in results:
         if s.provider != agent or s.state not in ("RISK", "LOST"):
             continue
         if s.short_pct is not None and s.short_pct <= 0 and (not s.short_reset_ts or s.short_reset_ts > now):
             continue  # short window exhausted: the pane cannot work until it resets
+        if s.ceiling_now is not None and s.ceiling_now < min_burnable:
+            continue  # nothing worth waking for
         if fam is None or s.family == fam:
             return s
     return None
@@ -148,14 +151,15 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
     last = state.setdefault("last_wake", {})
     # busy_panes: set, or callable re-read right before each send (dispatcher runs concurrently).
     busy = busy_panes if callable(busy_panes) else (lambda: busy_panes or set())
+    min_burn = float(st["min_burnable"])
     # Slow lookup first, so the idle/pending/assignment checks sit right before the send.
-    tasks = filler_tasks(cfg) if any(at_risk(results, a, c, now) for a, c in agents.values()) else []
+    tasks = filler_tasks(cfg) if any(at_risk(results, a, c, now, min_burn) for a, c in agents.values()) else []
     actions = []
     pinged = set()
     for pane, (agent, command) in agents.items():
-        s = at_risk(results, agent, command, now)
-        if s is None or (s.ceiling_now is not None and s.ceiling_now < float(st["min_burnable"])):
-            continue  # nothing worth waking for
+        s = at_risk(results, agent, command, now, min_burn)
+        if s is None:
+            continue
         key = (s.provider, s.family)
         if st.get("ping") and key not in pinged:
             pinged.add(key)
