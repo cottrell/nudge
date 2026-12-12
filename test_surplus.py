@@ -170,11 +170,15 @@ def test_has_pending_sees_direct_broadcast_and_any(monkeypatch):
         assert sw.has_pending(sess, "0.0") is False
         common.log_send(sess, "0.1", "other pane")
         assert sw.has_pending(sess, "0.0") is False
+        common.log_any(sess, "later", not_before="2099-01-01T00:00:00Z")
+        assert sw.has_pending(sess, "0.0") is False  # not due yet
         common.log_broadcast(sess, "all")
         assert sw.has_pending(sess, "0.0") is True
         common.advance_broadcast_cursor(sess, "0.0", 10**6)
         assert sw.has_pending(sess, "0.0") is False
         common.log_any(sess, "anyone")
+        assert sw.has_pending(sess, "0.0") is True
+        common.log_send(sess, "0.0", "direct")
         assert sw.has_pending(sess, "0.0") is True
     finally:
         shutil.rmtree(common._comms_db_path(sess).parent, ignore_errors=True)
@@ -191,8 +195,33 @@ def test_no_wake_when_almost_nothing_burnable(tmp_path, monkeypatch):
     monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
     cfg = _cfg(tmp_path, [("0.0", "claude", "claude")])
     r = _risk(state="LOST"); r.ceiling_now = 1.0
+    pinged = []
     kw = dict(compute=lambda p: [r], monitor=lambda p: "idle",
-              pending=lambda p: False, send=lambda p, m: None, ping=lambda s: None)
+              pending=lambda p: False, send=lambda p, m: None, ping=pinged.append)
     assert sw.tick(cfg, {}, 1000.0, **kw) == []
+    assert pinged == []  # no phone ping either when below min_burnable
     r.ceiling_now = 2.5
     assert len(sw.tick(cfg, {}, 1000.0, **kw)) == 1
+    assert len(pinged) == 1
+    strict = _cfg(tmp_path, [("0.0", "claude", "claude")], "surplus:\n  min_burnable: 5.0\n")
+    assert sw.tick(strict, {}, 1000.0, **kw) == []
+
+
+def test_filler_tasks_filters_deferred_blocked_and_caps(monkeypatch):
+    import tasksctl as tc
+    fake_tasks = [
+        SimpleNamespace(id="TASK-1", title="deferred", labels=["filler", "after:2099-01-01"]),
+        SimpleNamespace(id="TASK-2", title="blocked", labels=["filler"]),
+    ] + [SimpleNamespace(id=f"TASK-{i}", title=f"ok-{i}", labels=["filler"]) for i in range(3, 15)]
+    monkeypatch.setattr(tc, "_run_backlog", lambda cfg, args: None)
+    monkeypatch.setattr(tc, "_json_or_raise", lambda proc, ctx: fake_tasks)
+    monkeypatch.setattr(tc, "parse_task_list_json", lambda data: data)
+    monkeypatch.setattr(tc, "dependency_gate",
+                        lambda cfg, tid, cache=None: SimpleNamespace(blocked=(tid == "TASK-2")))
+    out = sw.filler_tasks(SimpleNamespace())
+    assert len(out) == 10
+    assert out[0] == "TASK-3 - ok-3" and out[-1] == "TASK-12 - ok-12"
+    assert all("TASK-1 " not in x and "TASK-2 " not in x for x in out)
+    # Errors return [] instead of crashing tick
+    monkeypatch.setattr(tc, "_run_backlog", lambda cfg, args: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert sw.filler_tasks(SimpleNamespace()) == []
