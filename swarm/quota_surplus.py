@@ -13,9 +13,9 @@ from dataclasses import dataclass, asdict, field
 from pathlib import Path
 
 try:
-    from .common import QUOTA_DB
+    from .common import QUOTA_AGENT_MAP, QUOTA_DB, get_cached_provider_usage
 except ImportError:
-    from common import QUOTA_DB
+    from common import QUOTA_AGENT_MAP, QUOTA_DB, get_cached_provider_usage
 
 # weekly label -> short label, per provider. agy has one pair per model family.
 PAIRS = {
@@ -244,10 +244,6 @@ def _fmt_ts(ts: int) -> str:
 
 def compute_all(providers: list[str], knobs: Knobs, db_path: Path, ttl: int = 600,
                 force: bool = False) -> list[Surplus]:
-    try:
-        from .common import get_cached_provider_usage
-    except ImportError:
-        from common import get_cached_provider_usage
     out: list[Surplus] = []
     for p in providers:
         res = get_cached_provider_usage(p, ttl=ttl, force=force)
@@ -269,10 +265,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--ttl", type=int, default=600)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
-    try:
-        from .common import QUOTA_AGENT_MAP
-    except ImportError:
-        from common import QUOTA_AGENT_MAP
     providers = [QUOTA_AGENT_MAP.get(p, p) for p in a.provider] or list(PAIRS)
     db = a.db or QUOTA_DB
     res = compute_all(providers, Knobs(a.lead, a.util, a.default_k), db, a.ttl, a.force)
