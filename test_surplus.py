@@ -253,3 +253,18 @@ def test_quota_db_shared_and_surplus_main_cli(tmp_path, monkeypatch, capsys):
     assert seen[-1] == (["claude"], custom_db)
     out = capsys.readouterr().out
     assert "PROVIDER" in out and "claude" in out and "OK" in out
+
+
+def test_compute_all_and_read_rows_missing_db(tmp_path, monkeypatch):
+    import time
+    missing = tmp_path / "nope.db"
+    assert qs.read_rows(missing, "claude") == []
+    future = int(time.time()) + 3600
+    calls = []
+    def fake_usage(provider, ttl=600, force=False):
+        calls.append((provider, ttl, force))
+        return {"limits": [{"label": "weekly", "pct": 50, "reset_ts": future}]}
+    monkeypatch.setattr(qs, "get_cached_provider_usage", fake_usage)
+    res = qs.compute_all(["grok"], qs.Knobs(), missing, ttl=120, force=True)
+    assert calls == [("grok", 120, True)]
+    assert len(res) == 1 and res[0].provider == "grok" and res[0].state == "OK"
