@@ -26,7 +26,7 @@ if str(SWARM_DIR) not in sys.path:
 
 from usage.quota_tracker import (
     DEFAULT_DB_PATH, DEFAULT_PROVIDERS, parse_providers,
-    sample_all_providers, format_forecast_report, get_recent_samples,
+    sample_all_providers, format_forecast_report,
     init_quota_db
 )
 from common import get_cached_provider_usage
