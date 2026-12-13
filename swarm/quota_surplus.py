@@ -7,11 +7,15 @@ States: LOST if weekly_left > ceiling(now); RISK if weekly_left > util * ceiling
 """
 from __future__ import annotations
 
-import os
 import sqlite3
 import time
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
+
+try:
+    from .common import QUOTA_DB
+except ImportError:
+    from common import QUOTA_DB
 
 # weekly label -> short label, per provider. agy has one pair per model family.
 PAIRS = {
@@ -20,7 +24,6 @@ PAIRS = {
     "agy": [],  # built from labels: <family>_weekly + <family>_five_hour
     "grok": [("weekly", None)],
 }
-QUOTA_DB = Path(os.environ.get("AISWARM_QUOTA_DB") or Path.home() / ".local/share/aiswarm/quota-history.db")
 DEFAULT_K = 12.5          # weekly pts per full short window (claude, measured Dec 2026)
 DEFAULT_WINDOW_H = 5.0
 MIN_GROUP_SESSION_DROP = 30.0
