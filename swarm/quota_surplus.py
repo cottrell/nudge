@@ -56,6 +56,10 @@ class Surplus:
     short_pct: float | None = None
     short_reset_ts: int = 0
 
+    @property
+    def display_name(self) -> str:
+        return self.provider if self.family == self.provider else f"{self.provider}/{self.family}"
+
     def to_dict(self) -> dict:
         d = asdict(self)
         for key in ("ceiling_now", "ceiling_lead", "k", "weekly_left", "hours_to_reset"):
@@ -273,9 +277,8 @@ def main(argv: list[str]) -> int:
     else:
         print(f"{'PROVIDER':14} {'STATE':7} {'LEFT':>5} {'CEIL':>6} {'CEIL+LEAD':>9} {'K':>6}  {'DEADLINE':10} {'RESET':10} K_SOURCE")
         for s in res:
-            name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
             c = lambda v: f"{v:.0f}" if v is not None else "-"
             k = f"{s.k:.1f}" if s.k is not None else "-"
-            print(f"{name:14} {s.state:7} {s.weekly_left:5.0f} {c(s.ceiling_now):>6} {c(s.ceiling_lead):>9} {k:>6}  "
+            print(f"{s.display_name:14} {s.state:7} {s.weekly_left:5.0f} {c(s.ceiling_now):>6} {c(s.ceiling_lead):>9} {k:>6}  "
                   f"{_fmt_ts(s.deadline_ts):10} {_fmt_ts(s.weekly_reset_ts):10} {s.k_source} {' '.join(s.notes)}")
     return 3 if any(s.state in ("RISK", "LOST") for s in res) else 0

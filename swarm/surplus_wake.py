@@ -90,8 +90,7 @@ def filler_tasks(cfg) -> list[str]:
 
 def build_prompt(s: qs.Surplus, task: str | None, seq: int) -> str:
     when = time.strftime("%a %H:%M", time.localtime(s.weekly_reset_ts))
-    name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
-    head = (f"[quota surplus] {name} weekly quota is {s.state}: {s.weekly_left:.0f}% left, resets {when}, "
+    head = (f"[quota surplus] {s.display_name} weekly quota is {s.state}: {s.weekly_left:.0f}% left, resets {when}, "
             f"only ~{(s.ceiling_now or 0):.0f}% still burnable. Unused quota is wasted; spend it on useful work now.")
     if task:
         body = (f"Take filler backlog task {task}. First set yourself as assignee + In Progress via the backlog CLI; "
@@ -117,8 +116,7 @@ def _ping_once(cfg, s: qs.Surplus) -> bool:
         return False
     os.write(fd, json.dumps({"swarm": cfg.session_name, "ts": time.time()}).encode())
     os.close(fd)
-    name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
-    msg = (f"{name} weekly quota {s.state}: {s.weekly_left:.0f}% left, resets "
+    msg = (f"{s.display_name} weekly quota {s.state}: {s.weekly_left:.0f}% left, resets "
            f"{time.strftime('%a %H:%M', time.localtime(s.weekly_reset_ts))}. Waking idle panes.")
     subprocess.run(["phone-ping", "-t", f"{cfg.session_name} surplus-wake", msg],
                    check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
