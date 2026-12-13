@@ -268,3 +268,12 @@ def test_compute_all_and_read_rows_missing_db(tmp_path, monkeypatch):
     res = qs.compute_all(["grok"], qs.Knobs(), missing, ttl=120, force=True)
     assert calls == [("grok", 120, True)]
     assert len(res) == 1 and res[0].provider == "grok" and res[0].state == "OK"
+
+
+def test_surplus_display_name_and_to_dict():
+    c = _risk("claude")
+    g = _risk("agy", "gemini")
+    assert c.display_name == "claude"
+    assert g.display_name == "agy/gemini"
+    d = g.to_dict()
+    assert "display_name" not in d and d["provider"] == "agy" and d["family"] == "gemini"
