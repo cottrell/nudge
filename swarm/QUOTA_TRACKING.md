@@ -8,7 +8,7 @@ Babysit nudge pacing is a different EMA. It lives in `pane_worker.py` and is doc
 
 ### View Current Quota Status
 ```bash
-python3 swarm/cli-quota.py status
+python3 swarm/cli_quota.py status
 ```
 
 Shows all quota windows with:
@@ -17,7 +17,7 @@ Shows all quota windows with:
 
 ### View EMA Forecast
 ```bash
-python3 swarm/cli-quota.py forecast
+python3 swarm/cli_quota.py forecast
 ```
 
 Shows:
@@ -28,14 +28,14 @@ Shows:
 
 ### Sample Quotas (Record History)
 ```bash
-python3 swarm/cli-quota.py sample
+python3 swarm/cli_quota.py sample
 ```
 
 Polls all providers and records current quota state to history database at `~/.local/share/aiswarm/quota-history.db` (override: `$AISWARM_QUOTA_DB` or `--db`).
 
 ### Continuous Monitoring
 ```bash
-python3 swarm/cli-quota.py watch [--interval SECONDS]
+python3 swarm/cli_quota.py watch [--interval SECONDS]
 ```
 
 Monitors quotas continuously (default: 300s interval).
