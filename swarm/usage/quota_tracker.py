@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import sqlite3 as _sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 import json
 from typing import Optional
@@ -17,7 +17,7 @@ import time
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from common import QUOTA_AGENT_MAP, QUOTA_DB, get_cached_provider_usage, parse_provider_usage
+from common import QUOTA_AGENT_MAP, QUOTA_DB, get_cached_provider_usage
 
 
 DEFAULT_DB_PATH = QUOTA_DB

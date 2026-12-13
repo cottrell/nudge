@@ -23,7 +23,6 @@ import init as swarm_init
 import common
 from common import (
     ROOT_DIR,
-    SWARM_CLI,
     build_runtime_map,
     build_this_text,
     effective_config_dict,
