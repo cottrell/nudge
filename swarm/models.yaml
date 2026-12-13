@@ -5,8 +5,8 @@
 # Only commands that were already in swarm configs. No guessed flags.
 
 "codex:heavy": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6.2-sol
-"codex:medium": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6-luna -c model_reasoning_effort=medium
-"codex:light": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6-luna -c model_reasoning_effort=low
+"codex:medium": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6.1-terra -c model_reasoning_effort=medium
+"codex:light": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6-luna -c model_reasoning_effort=medium
 
 # NOTE: purposefully using DEFAULT for heavy right now (currently opus 5 as of 2026-10)
 "claude:heavy": claude --dangerously-skip-permissions
