@@ -32,7 +32,7 @@ aiswarm quota
 aiswarm av-usage
 ```
 
-Broadcast and log-delivered messages are sent literally. Do not add synthetic sender prefixes, and keep slash commands like `/clear` unchanged. Direct sends still work with `tmux-send`. Prefer that, or the log commands, over raw `tmux send-keys`.
+Log-delivered messages are prefixed with `aiswarm-send: from <sender>: ` (unless already prefixed, from internal senders `babysitter`/`tasks`/`cli clear`, or starting with `/clear`). Direct broadcasts and `tmux-send` are sent literally. Prefer those, or the log commands, over raw `tmux send-keys`.
 
 ## `send any`
 

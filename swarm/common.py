@@ -1584,6 +1584,7 @@ def get_agents_from_config(cfg: SwarmConfig) -> list[str]:
 
 
 QUOTA_AGENT_MAP = {"antigravity": "agy"}
+QUOTA_DB = Path(os.environ.get("AISWARM_QUOTA_DB") or Path.home() / ".local/share/aiswarm/quota-history.db")
 
 
 def agy_family(command: str) -> str:

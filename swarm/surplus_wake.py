@@ -56,13 +56,16 @@ def pane_family(agent: str, command: str) -> str | None:
     return agy_family(command) if agent == "agy" else None
 
 
-def at_risk(results: list[qs.Surplus], agent: str, command: str, now: float) -> qs.Surplus | None:
+def at_risk(results: list[qs.Surplus], agent: str, command: str, now: float,
+            min_burnable: float = 0.0) -> qs.Surplus | None:
     fam = pane_family(agent, command)
     for s in results:
         if s.provider != agent or s.state not in ("RISK", "LOST"):
             continue
         if s.short_pct is not None and s.short_pct <= 0 and (not s.short_reset_ts or s.short_reset_ts > now):
             continue  # short window exhausted: the pane cannot work until it resets
+        if s.ceiling_now is not None and s.ceiling_now < min_burnable:
+            continue  # nothing worth waking for
         if fam is None or s.family == fam:
             return s
     return None
@@ -87,8 +90,7 @@ def filler_tasks(cfg) -> list[str]:
 
 def build_prompt(s: qs.Surplus, task: str | None, seq: int) -> str:
     when = time.strftime("%a %H:%M", time.localtime(s.weekly_reset_ts))
-    name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
-    head = (f"[quota surplus] {name} weekly quota is {s.state}: {s.weekly_left:.0f}% left, resets {when}, "
+    head = (f"[quota surplus] {s.display_name} weekly quota is {s.state}: {s.weekly_left:.0f}% left, resets {when}, "
             f"only ~{(s.ceiling_now or 0):.0f}% still burnable. Unused quota is wasted; spend it on useful work now.")
     if task:
         body = (f"Take filler backlog task {task}. First set yourself as assignee + In Progress via the backlog CLI; "
@@ -114,8 +116,7 @@ def _ping_once(cfg, s: qs.Surplus) -> bool:
         return False
     os.write(fd, json.dumps({"swarm": cfg.session_name, "ts": time.time()}).encode())
     os.close(fd)
-    name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
-    msg = (f"{name} weekly quota {s.state}: {s.weekly_left:.0f}% left, resets "
+    msg = (f"{s.display_name} weekly quota {s.state}: {s.weekly_left:.0f}% left, resets "
            f"{time.strftime('%a %H:%M', time.localtime(s.weekly_reset_ts))}. Waking idle panes.")
     subprocess.run(["phone-ping", "-t", f"{cfg.session_name} surplus-wake", msg],
                    check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
@@ -148,14 +149,15 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
     last = state.setdefault("last_wake", {})
     # busy_panes: set, or callable re-read right before each send (dispatcher runs concurrently).
     busy = busy_panes if callable(busy_panes) else (lambda: busy_panes or set())
+    min_burn = float(st["min_burnable"])
     # Slow lookup first, so the idle/pending/assignment checks sit right before the send.
-    tasks = filler_tasks(cfg) if any(at_risk(results, a, c, now) for a, c in agents.values()) else []
+    tasks = filler_tasks(cfg) if any(at_risk(results, a, c, now, min_burn) for a, c in agents.values()) else []
     actions = []
     pinged = set()
     for pane, (agent, command) in agents.items():
-        s = at_risk(results, agent, command, now)
-        if s is None or (s.ceiling_now is not None and s.ceiling_now < float(st["min_burnable"])):
-            continue  # nothing worth waking for
+        s = at_risk(results, agent, command, now, min_burn)
+        if s is None:
+            continue
         key = (s.provider, s.family)
         if st.get("ping") and key not in pinged:
             pinged.add(key)

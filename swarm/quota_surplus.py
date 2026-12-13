@@ -7,11 +7,15 @@ States: LOST if weekly_left > ceiling(now); RISK if weekly_left > util * ceiling
 """
 from __future__ import annotations
 
-import os
 import sqlite3
 import time
 from dataclasses import dataclass, asdict, field
 from pathlib import Path
+
+try:
+    from .common import QUOTA_AGENT_MAP, QUOTA_DB, get_cached_provider_usage
+except ImportError:
+    from common import QUOTA_AGENT_MAP, QUOTA_DB, get_cached_provider_usage
 
 # weekly label -> short label, per provider. agy has one pair per model family.
 PAIRS = {
@@ -20,7 +24,6 @@ PAIRS = {
     "agy": [],  # built from labels: <family>_weekly + <family>_five_hour
     "grok": [("weekly", None)],
 }
-QUOTA_DB = Path(os.environ.get("AISWARM_QUOTA_DB") or Path.home() / ".local/share/aiswarm/quota-history.db")
 DEFAULT_K = 12.5          # weekly pts per full short window (claude, measured Dec 2026)
 DEFAULT_WINDOW_H = 5.0
 MIN_GROUP_SESSION_DROP = 30.0
@@ -52,6 +55,10 @@ class Surplus:
     notes: list[str] = field(default_factory=list)
     short_pct: float | None = None
     short_reset_ts: int = 0
+
+    @property
+    def display_name(self) -> str:
+        return self.provider if self.family == self.provider else f"{self.provider}/{self.family}"
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -241,10 +248,6 @@ def _fmt_ts(ts: int) -> str:
 
 def compute_all(providers: list[str], knobs: Knobs, db_path: Path, ttl: int = 600,
                 force: bool = False) -> list[Surplus]:
-    try:
-        from .common import get_cached_provider_usage
-    except ImportError:
-        from common import get_cached_provider_usage
     out: list[Surplus] = []
     for p in providers:
         res = get_cached_provider_usage(p, ttl=ttl, force=force)
@@ -266,10 +269,6 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--ttl", type=int, default=600)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
-    try:
-        from .common import QUOTA_AGENT_MAP
-    except ImportError:
-        from common import QUOTA_AGENT_MAP
     providers = [QUOTA_AGENT_MAP.get(p, p) for p in a.provider] or list(PAIRS)
     db = a.db or QUOTA_DB
     res = compute_all(providers, Knobs(a.lead, a.util, a.default_k), db, a.ttl, a.force)
@@ -278,9 +277,8 @@ def main(argv: list[str]) -> int:
     else:
         print(f"{'PROVIDER':14} {'STATE':7} {'LEFT':>5} {'CEIL':>6} {'CEIL+LEAD':>9} {'K':>6}  {'DEADLINE':10} {'RESET':10} K_SOURCE")
         for s in res:
-            name = s.provider if s.family == s.provider else f"{s.provider}/{s.family}"
             c = lambda v: f"{v:.0f}" if v is not None else "-"
             k = f"{s.k:.1f}" if s.k is not None else "-"
-            print(f"{name:14} {s.state:7} {s.weekly_left:5.0f} {c(s.ceiling_now):>6} {c(s.ceiling_lead):>9} {k:>6}  "
+            print(f"{s.display_name:14} {s.state:7} {s.weekly_left:5.0f} {c(s.ceiling_now):>6} {c(s.ceiling_lead):>9} {k:>6}  "
                   f"{_fmt_ts(s.deadline_ts):10} {_fmt_ts(s.weekly_reset_ts):10} {s.k_source} {' '.join(s.notes)}")
     return 3 if any(s.state in ("RISK", "LOST") for s in res) else 0

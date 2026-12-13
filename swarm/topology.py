@@ -4,7 +4,6 @@ from __future__ import annotations
 import os
 import re
 import shlex
-from datetime import datetime
 import subprocess
 import sys
 import time

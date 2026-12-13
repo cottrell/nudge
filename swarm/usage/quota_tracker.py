@@ -7,10 +7,9 @@ using exponential moving average (EMA) for consumption rate estimation.
 """
 from __future__ import annotations
 
-import os
 import sqlite3 as _sqlite3
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from pathlib import Path
 import json
 from typing import Optional
@@ -18,13 +17,10 @@ import time
 
 import sys
 sys.path.insert(0, str(Path(__file__).parent.parent))
-from common import QUOTA_AGENT_MAP, get_cached_provider_usage, parse_provider_usage
+from common import QUOTA_AGENT_MAP, QUOTA_DB, get_cached_provider_usage
 
 
-DEFAULT_DB_PATH = Path(
-    os.environ.get("AISWARM_QUOTA_DB")
-    or (Path.home() / ".local" / "share" / "aiswarm" / "quota-history.db")
-)
+DEFAULT_DB_PATH = QUOTA_DB
 DB_PATH = DEFAULT_DB_PATH
 DEFAULT_PROVIDERS = ("claude", "codex", "agy", "grok")
 EMA_ALPHA = 0.30  # Exponential moving average factor (30% weight on new sample, 70% on history)
