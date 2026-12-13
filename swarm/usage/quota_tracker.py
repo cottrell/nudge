@@ -7,7 +7,6 @@ using exponential moving average (EMA) for consumption rate estimation.
 """
 from __future__ import annotations
 
-import os
 import sqlite3 as _sqlite3
 from dataclasses import dataclass
 from datetime import datetime, timedelta
