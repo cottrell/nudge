@@ -227,3 +227,29 @@ def test_filler_tasks_filters_deferred_blocked_and_caps(monkeypatch):
     # Errors return [] instead of crashing tick
     monkeypatch.setattr(tc, "_run_backlog", lambda cfg, args: (_ for _ in ()).throw(RuntimeError("boom")))
     assert sw.filler_tasks(SimpleNamespace()) == []
+
+
+def test_quota_db_shared_and_surplus_main_cli(tmp_path, monkeypatch, capsys):
+    import json
+    import common
+    from usage import quota_tracker
+    assert qs.QUOTA_DB == common.QUOTA_DB == quota_tracker.DEFAULT_DB_PATH
+
+    seen = []
+    def fake_compute(provs, knobs, db, ttl, force):
+        seen.append((provs, db))
+        return [_risk("agy", "gemini", state="RISK")]
+
+    monkeypatch.setattr(qs, "compute_all", fake_compute)
+    assert qs.main(["antigravity", "--json"]) == 3
+    assert seen[-1] == (["agy"], qs.QUOTA_DB)
+    data = json.loads(capsys.readouterr().out)
+    assert data[0]["provider"] == "agy" and data[0]["family"] == "gemini"
+
+    custom_db = tmp_path / "custom.db"
+    monkeypatch.setattr(qs, "compute_all", lambda provs, knobs, db, ttl, force: (
+        seen.append((provs, db)) or [_risk("claude", state="OK")]))
+    assert qs.main(["claude", "--db", str(custom_db)]) == 0
+    assert seen[-1] == (["claude"], custom_db)
+    out = capsys.readouterr().out
+    assert "PROVIDER" in out and "claude" in out and "OK" in out
