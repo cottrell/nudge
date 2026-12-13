@@ -111,8 +111,8 @@ Bottleneck quotas appear in `format_forecast_report()` and can trigger warnings.
 ## Files
 
 - **`swarm/usage/quota_tracker.py`** — Core EMA forecasting logic
-- **`swarm/cli-quota.py`** — CLI for status/forecast/sampling
-- **`/tmp/nudge-quota-history.db`** — SQLite history database
+- **`swarm/cli_quota.py`** — CLI for status/forecast/sampling
+- **`~/.local/share/aiswarm/quota-history.db`** — SQLite history database (override: `$AISWARM_QUOTA_DB` or `--db`)
 - **`/tmp/nudge-quota-forecast.json`** — Latest forecast (JSON export)
 - **`/tmp/nudge-usage-cache.json`** — Cached raw quota scrapes (TTL: 120s)
 
