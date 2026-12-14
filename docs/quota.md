@@ -46,20 +46,21 @@ Caveat: providers sometimes reset earlier than displayed (seen after hitting a l
 
 `session_worker.py` calls `swarm/surplus_wake.py` every `poll_secs`. For each pane whose provider (agy: model family) is RISK/LOST, and that is monitor-idle, has no pending log message, and holds no tasks assignment, it sends one surplus prompt per `cooldown_secs`. Panes whose short window is at 0% are not woken (they cannot work until it resets). Filler lookup runs first; idle, pending and tasks-assignment checks are re-read right before each send. Each woken pane gets a different unassigned To Do `filler` task that passes the dispatcher's `after:` and dependency gates (it must self-assign first), else one item from a fixed list (tests, review recent commits, doc drift, dead code, graphify). Runs even when babysit and tasks are off.
 
-Probes run in a thread so the pane loop never blocks. One `phone-ping` per provider/family per weekly cycle (RISK and LOST are one episode), deduped across swarms by files in `~/.local/share/aiswarm/surplus/`.
+Probes run in a thread so the pane loop never blocks. Optional alert hook: set `surplus.alert_command` in `~/.config/aiswarm/config.yaml` (user-wide, overridden by repo `.aiswarm/config.yaml`) or `$AISWARM_ALERT_CMD` (e.g. `notify-send {title} {message}` or a custom script; `AISWARM_ALERT_TITLE` and `AISWARM_ALERT_MESSAGE` are also passed in env). Unset by default (no-op). Fires at most once per provider/family per weekly cycle (RISK and LOST are one episode), deduped across swarms by files in `~/.local/share/aiswarm/surplus/`.
 
 ```yaml
-surplus:            # top-level, all optional
+surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.yaml then repo config)
   enabled: true
   poll_secs: 600
   cooldown_secs: 1800
   lead_h: 5
   util: 0.75
   ping: true
-  ttl: 1800         # quota cache TTL for probes
-  min_burnable: 2   # no wake when fewer weekly pts than this are still burnable
+  alert_command: null  # e.g. "notify-send {title} {message}"
+  ttl: 1800            # quota cache TTL for probes
+  min_burnable: 2      # no wake when fewer weekly pts than this are still burnable
 ```
 
-## quota-gate
+## External quota gates
 
-`quota-gate` (myhome `bin/`, outside this repo) tapers its reserve floor to 0 near each reset (weekly over 48h, short over 2.5h), and forces ALLOW when `aiswarm quota surplus <agent>` says RISK/LOST (`--no-surplus` to ignore), unless a relevant window is at 0%. agy: pass `--family {family}` in `gate_command`; without it every family must be RISK/LOST. `--min-frac` (default 1.0) allows a slower burn, but nothing throttles a running agent, so lower it only when the consumer really runs slower.
+External gate scripts can call `aiswarm quota surplus <agent>` (exit code `3` when RISK/LOST, or `--json`) to relax reserve floors near reset.

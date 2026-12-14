@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import time
 from pathlib import Path
@@ -22,7 +23,7 @@ except ImportError:
                         log_send, query_monitor_state)
 
 DEFAULTS = {"enabled": True, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
-            "util": 0.75, "ping": True, "ttl": 1800, "min_burnable": 2.0}
+            "util": 0.75, "ping": True, "alert_command": None, "ttl": 1800, "min_burnable": 2.0}
 FILLER = [
     "add or tighten tests for recently changed code",
     "review the last ~10 commits for bugs; fix real ones",
@@ -31,6 +32,13 @@ FILLER = [
     "refresh graphify-out if the repo uses it, then look for one structural cleanup",
 ]
 PING_DIR = Path(os.environ.get("AISWARM_SURPLUS_DIR") or Path.home() / ".local/share/aiswarm/surplus")
+
+
+def _user_config_path() -> Path:
+    if os.environ.get("AISWARM_USER_CONFIG"):
+        return Path(os.environ["AISWARM_USER_CONFIG"]).expanduser()
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return xdg / "aiswarm" / "config.yaml"
 
 
 def has_pending(session: str, pane: str) -> bool:
@@ -43,11 +51,22 @@ def settings(cfg) -> dict:
     out = dict(DEFAULTS)
     try:
         import yaml
-        raw = yaml.safe_load(Path(cfg.path).read_text()) or {}
-        if isinstance(raw.get("surplus"), dict):
-            out.update(raw["surplus"])
     except Exception:
-        pass
+        yaml = None
+    if yaml is not None:
+        for path in (_user_config_path(), getattr(cfg, "path", None)):
+            if not path:
+                continue
+            try:
+                p = Path(path)
+                if p.exists():
+                    raw = yaml.safe_load(p.read_text()) or {}
+                    if isinstance(raw.get("surplus"), dict):
+                        out.update(raw["surplus"])
+            except Exception:
+                pass
+    if not out.get("alert_command") and os.environ.get("AISWARM_ALERT_CMD"):
+        out["alert_command"] = os.environ["AISWARM_ALERT_CMD"]
     return out
 
 
@@ -102,9 +121,13 @@ def build_prompt(s: qs.Surplus, task: str | None, seq: int) -> str:
     return f"{head}\n{body}\n{tail}"
 
 
-def _ping_once(cfg, s: qs.Surplus) -> bool:
-    """One phone ping per provider/family per weekly cycle (RISK or LOST), across all swarms.
+def _ping_once(cfg, s: qs.Surplus, alert_command=None) -> bool:
+    """One alert per provider/family per weekly cycle (RISK or LOST), across all swarms.
+    No-op unless `alert_command` (or $AISWARM_ALERT_CMD) is configured.
     Reset hour, not epoch: relative resets drift by seconds between probes."""
+    cmd_spec = alert_command if alert_command is not None else os.environ.get("AISWARM_ALERT_CMD")
+    if not cmd_spec:
+        return False
     PING_DIR.mkdir(parents=True, exist_ok=True)
     hour = round(s.weekly_reset_ts / 3600)
     if any((PING_DIR / f"{s.provider}-{s.family}-{h}").exists() for h in (hour - 1, hour + 1)):
@@ -116,10 +139,13 @@ def _ping_once(cfg, s: qs.Surplus) -> bool:
         return False
     os.write(fd, json.dumps({"swarm": cfg.session_name, "ts": time.time()}).encode())
     os.close(fd)
+    title = f"{cfg.session_name} surplus-wake"
     msg = (f"{s.display_name} weekly quota {s.state}: {s.weekly_left:.0f}% left, resets "
            f"{time.strftime('%a %H:%M', time.localtime(s.weekly_reset_ts))}. Waking idle panes.")
-    subprocess.run(["phone-ping", "-t", f"{cfg.session_name} surplus-wake", msg],
-                   check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    parts = list(cmd_spec) if isinstance(cmd_spec, (list, tuple)) else shlex.split(str(cmd_spec))
+    argv = [p.replace("{title}", title).replace("{message}", msg) for p in parts]
+    env = {**os.environ, "AISWARM_ALERT_TITLE": title, "AISWARM_ALERT_MESSAGE": msg}
+    subprocess.run(argv, check=False, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     return True
 
 
@@ -145,7 +171,7 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
     pending = pending or (lambda pane: has_pending(cfg.session_name, pane))
     send = send or (lambda pane, msg: log_send(cfg.session_name, pane, msg, sender="surplus-wake",
                                                meta={"surplus": True}))
-    ping = ping or (lambda s: _ping_once(cfg, s))
+    ping = ping or (lambda s: _ping_once(cfg, s, st.get("alert_command")))
     last = state.setdefault("last_wake", {})
     # busy_panes: set, or callable re-read right before each send (dispatcher runs concurrently).
     busy = busy_panes if callable(busy_panes) else (lambda: busy_panes or set())

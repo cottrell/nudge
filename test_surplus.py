@@ -123,16 +123,36 @@ def test_tick_agy_family_and_disabled(tmp_path, monkeypatch):
 
 def test_ping_once_per_episode(tmp_path, monkeypatch):
     monkeypatch.setattr(sw, "PING_DIR", tmp_path / "p")
+    monkeypatch.delenv("AISWARM_ALERT_CMD", raising=False)
     calls = []
-    monkeypatch.setattr(sw.subprocess, "run", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(sw.subprocess, "run", lambda *a, **k: calls.append((a, k)))
     cfg = SimpleNamespace(session_name="t")
-    assert sw._ping_once(cfg, _risk()) is True
+    # Unset alert_command is a no-op and does not create a dedup marker.
     assert sw._ping_once(cfg, _risk()) is False
-    assert sw._ping_once(cfg, _risk(state="LOST")) is False  # same episode
+    assert calls == []
+    cmd = "my-alert -t {title} {message}"
+    assert sw._ping_once(cfg, _risk(), cmd) is True
+    assert sw._ping_once(cfg, _risk(), cmd) is False
+    assert sw._ping_once(cfg, _risk(state="LOST"), cmd) is False  # same episode
     for d in (42, 1800, -1800):
         drift = _risk(); drift.weekly_reset_ts += d
-        assert sw._ping_once(cfg, drift) is False
-    assert len(calls) == 1 and "t surplus-wake" in calls[0][0]
+        assert sw._ping_once(cfg, drift, cmd) is False
+    assert len(calls) == 1
+    argv, kwargs = calls[0]
+    assert argv[0][:3] == ["my-alert", "-t", "t surplus-wake"]
+    assert kwargs["env"]["AISWARM_ALERT_TITLE"] == "t surplus-wake"
+
+
+def test_settings_merges_user_and_repo_config(tmp_path, monkeypatch):
+    user_cfg = tmp_path / "user.yaml"
+    repo_cfg = tmp_path / "repo.yaml"
+    user_cfg.write_text("surplus:\n  alert_command: 'notify {title} {message}'\n  lead_h: 6\n")
+    repo_cfg.write_text("surplus:\n  lead_h: 4\n")
+    monkeypatch.setenv("AISWARM_USER_CONFIG", str(user_cfg))
+    monkeypatch.delenv("AISWARM_ALERT_CMD", raising=False)
+    st = sw.settings(SimpleNamespace(path=repo_cfg))
+    assert st["alert_command"] == "notify {title} {message}"
+    assert st["lead_h"] == 4
 
 
 def test_ping_failure_does_not_block_wake(tmp_path, monkeypatch):
