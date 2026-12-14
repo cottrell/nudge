@@ -29,7 +29,8 @@ from usage.quota_tracker import (
     sample_all_providers, format_forecast_report,
     init_quota_db
 )
-from common import get_cached_provider_usage
+from common import QUOTA_DB, get_cached_provider_usage
+import quota_surplus
 
 
 def cmd_sample(providers: list[str], db_path: Path) -> None:
@@ -71,7 +72,14 @@ def cmd_status(providers: list[str]) -> None:
             status = "🔴" if pct < 10 else "🟡" if pct < 30 else "🟢"
             print(f"    {status} {label:30} {pct:5.1f}% remaining  Resets: {reset_display}")
 
-    print("\n╰───────────────────────────────────────────────────────────")
+        surplus_items = quota_surplus.surplus_for(
+            provider, limits, quota_surplus.read_rows(QUOTA_DB, provider), quota_surplus.Knobs()
+        )
+        for sline in quota_surplus.format_inline(surplus_items):
+            print(f"    ↳ {sline}")
+
+    print("\n  Tip: run `aiswarm quota surplus` for full burnable-quota breakdown.")
+    print("╰───────────────────────────────────────────────────────────")
 
 
 def cmd_forecast(providers: list[str], db_path: Path) -> None:

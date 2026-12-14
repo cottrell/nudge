@@ -246,6 +246,23 @@ def _fmt_ts(ts: int) -> str:
     return time.strftime("%a %H:%M", time.localtime(ts)) if ts else "-"
 
 
+def format_inline(items: list[Surplus]) -> list[str]:
+    """One-line burnable-quota summaries for embedding in `aiswarm quota` / `aiswarm-quota`."""
+    lines: list[str] = []
+    for s in items:
+        if s.ceiling_now is None:
+            continue
+        tag = f" [{s.family}]" if s.family != s.provider else ""
+        if s.state == "LOST":
+            lost = max(0.0, s.weekly_left - s.ceiling_now)
+            lines.append(f"surplus{tag}: LOST (~{lost:.0f}% unspendable; burnable {s.ceiling_now:.0f}% vs {s.weekly_left:.0f}% left)")
+        elif s.state == "RISK":
+            lines.append(f"surplus{tag}: RISK (burnable {s.ceiling_now:.0f}% vs {s.weekly_left:.0f}% left, start by {_fmt_ts(s.deadline_ts)})")
+        else:
+            lines.append(f"surplus{tag}: OK (burnable {s.ceiling_now:.0f}%, start by {_fmt_ts(s.deadline_ts)})")
+    return lines
+
+
 def compute_all(providers: list[str], knobs: Knobs, db_path: Path, ttl: int = 600,
                 force: bool = False) -> list[Surplus]:
     out: list[Surplus] = []

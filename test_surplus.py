@@ -277,3 +277,21 @@ def test_surplus_display_name_and_to_dict():
     assert g.display_name == "agy/gemini"
     d = g.to_dict()
     assert "display_name" not in d and d["provider"] == "agy" and d["family"] == "gemini"
+
+
+def test_format_inline():
+    base = dict(k=12.5, k_source="default", window_h=5.0, hours_to_reset=20.0,
+                deadline_ts=1700000000, weekly_reset_ts=1700100000)
+    ok = qs.Surplus(provider="claude", family="claude", state="OK", weekly_left=60.0,
+                    ceiling_now=200.0, ceiling_lead=180.0, **base)
+    risk = qs.Surplus(provider="agy", family="gemini", state="RISK", weekly_left=38.0,
+                      ceiling_now=42.0, ceiling_lead=30.0, **base)
+    lost = qs.Surplus(provider="codex", family="codex", state="LOST", weekly_left=40.0,
+                      ceiling_now=31.0, ceiling_lead=20.0, **base)
+    unk = qs.Surplus(provider="grok", family="grok", state="OK", weekly_left=0.0,
+                     ceiling_now=None, ceiling_lead=None, **base)
+    lines = qs.format_inline([ok, risk, lost, unk])
+    assert len(lines) == 3
+    assert lines[0].startswith("surplus: OK (burnable 200%, start by ")
+    assert lines[1].startswith("surplus [gemini]: RISK (burnable 42% vs 38% left, start by ")
+    assert lines[2] == "surplus: LOST (~9% unspendable; burnable 31% vs 40% left)"

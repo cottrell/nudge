@@ -939,9 +939,11 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.command == "quota":
             try:
-                from .common import get_cached_provider_usage, get_agents_from_config, QUOTA_AGENT_MAP
+                from .common import get_cached_provider_usage, get_agents_from_config, QUOTA_AGENT_MAP, QUOTA_DB
+                from . import quota_surplus
             except ImportError:
-                from common import get_cached_provider_usage, get_agents_from_config, QUOTA_AGENT_MAP
+                from common import get_cached_provider_usage, get_agents_from_config, QUOTA_AGENT_MAP, QUOTA_DB
+                import quota_surplus
             import time
             # Optional config: only limit agents when path/env/default is available.
             cfg_explicit = getattr(args, "config_file", None) or getattr(args, "config", None)
@@ -984,9 +986,15 @@ def main(argv: list[str] | None = None) -> int:
                                 lbl = f"{lim['label']}: " if lim['label'] else ""
                                 reset_str = f" (resets {lim['reset']})" if lim['reset'] else ""
                                 out_lines.append(f"  - {lbl}{lim['pct']}%{reset_str}")
+                            surplus_items = quota_surplus.surplus_for(
+                                agent, limits, quota_surplus.read_rows(QUOTA_DB, agent), quota_surplus.Knobs()
+                            )
+                            for sline in quota_surplus.format_inline(surplus_items):
+                                out_lines.append(f"  - {sline}")
                         else:
                             out_lines.append("  - No active limits found.")
                     out_lines.append("")
+                out_lines.append("Tip: run `aiswarm quota surplus` for full burnable-quota breakdown.")
                 return "\n".join(out_lines)
 
             if getattr(args, "json", False):
