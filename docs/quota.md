@@ -59,8 +59,16 @@ surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.y
   alert_command: null  # e.g. "notify-send {title} {message}"
   ttl: 1800            # quota cache TTL for probes
   min_burnable: 2      # no wake when fewer weekly pts than this are still burnable
+  providers:           # optional per-provider (or provider/family) reset overrides
+    codex:
+      early_reset_buffer_h: 72           # subtract from advertised weekly reset (e.g. for early-resetting providers)
+      reset_before: "2026-12-26T00:00Z"  # one-time expiring reset target (UTC ISO); auto-ignored once passed
+    agy:
+      early_reset_buffer_h: 24
 ```
+
+`aiswarm quota surplus` (and `aiswarm quota` / `aiswarm-quota status`) automatically loads `surplus` from `~/.config/aiswarm/config.yaml` merged with `.aiswarm/config.yaml` (deep-merging `providers`). Effective reset is `min(advertised_reset - early_reset_buffer_h, reset_before)` (ignoring `reset_before` once in the past). If `early_reset_buffer_h` pushes the effective reset past `now` while the advertised reset is still in the future, `ceiling_now` is `0` (`LOST`, not `UNKNOWN`).
 
 ## External quota gates
 
-External gate scripts can call `aiswarm quota surplus <agent>` (exit code `3` when RISK/LOST, or `--json`) to relax reserve floors near reset.
+External gate scripts can call `aiswarm quota surplus <agent>` (exit code `3` when RISK/LOST, or `--json`) to relax reserve floors near reset. Per-provider `early_reset_buffer_h` and `reset_before` overrides apply automatically to those calls.

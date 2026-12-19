@@ -7,9 +7,11 @@ States: LOST if weekly_left > ceiling(now); RISK if weekly_left > util * ceiling
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from dataclasses import dataclass, asdict, field
+from datetime import datetime, timezone
 from pathlib import Path
 
 try:
@@ -32,10 +34,105 @@ LEARN_DAYS = 21
 
 
 @dataclass
+class ProviderOverride:
+    early_reset_buffer_h: float = 0.0
+    reset_before: int = 0  # epoch seconds; 0 = unset
+
+
+@dataclass
 class Knobs:
     lead_h: float = 5.0
     util: float = 0.75
     default_k: float = DEFAULT_K
+    providers: dict[str, ProviderOverride] = field(default_factory=dict)
+
+
+def parse_reset_before(val) -> int:
+    """Parse an epoch int/float or ISO-8601 date/datetime string into UTC epoch seconds (0 if unset/invalid)."""
+    if val is None or val == "":
+        return 0
+    if isinstance(val, (int, float)):
+        return int(val) if val > 0 else 0
+    s = str(val).strip()
+    if not s:
+        return 0
+    try:
+        if s.endswith("Z"):
+            s = s[:-1] + "+00:00"
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return int(dt.timestamp())
+    except ValueError:
+        return 0
+
+
+def _user_config_path() -> Path:
+    if os.environ.get("AISWARM_USER_CONFIG"):
+        return Path(os.environ["AISWARM_USER_CONFIG"]).expanduser()
+    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    return xdg / "aiswarm" / "config.yaml"
+
+
+def load_surplus_config(repo_cfg_path: Path | str | None = None) -> dict:
+    """Load and merge top-level `surplus` config from user config then repo config."""
+    out: dict = {}
+    providers: dict[str, dict] = {}
+    try:
+        import yaml
+    except Exception:
+        return out
+    paths: list[Path] = [_user_config_path()]
+    if repo_cfg_path is not None:
+        paths.append(Path(repo_cfg_path))
+    else:
+        cwd_cfg = Path.cwd() / ".aiswarm" / "config.yaml"
+        if cwd_cfg.exists():
+            paths.append(cwd_cfg)
+    for p in paths:
+        if not p.exists():
+            continue
+        try:
+            raw = yaml.safe_load(p.read_text()) or {}
+        except Exception:
+            continue
+        sec = raw.get("surplus")
+        if not isinstance(sec, dict):
+            continue
+        for k, v in sec.items():
+            if k == "providers" and isinstance(v, dict):
+                for prov, pcfg in v.items():
+                    if isinstance(pcfg, dict):
+                        key = QUOTA_AGENT_MAP.get(str(prov), str(prov))
+                        merged = dict(providers.get(key, {}))
+                        merged.update(pcfg)
+                        providers[key] = merged
+            else:
+                out[k] = v
+    if providers:
+        out["providers"] = providers
+    return out
+
+
+def knobs_from_config(cfg: dict | None = None, *, lead_h: float | None = None,
+                      util: float | None = None, default_k: float | None = None) -> Knobs:
+    cfg = cfg if cfg is not None else load_surplus_config()
+    provs: dict[str, ProviderOverride] = {}
+    raw_provs = cfg.get("providers")
+    if isinstance(raw_provs, dict):
+        for name, pcfg in raw_provs.items():
+            if not isinstance(pcfg, dict):
+                continue
+            buf = float(pcfg.get("early_reset_buffer_h") or 0.0)
+            rb = parse_reset_before(pcfg.get("reset_before"))
+            if buf > 0 or rb > 0:
+                provs[str(name)] = ProviderOverride(early_reset_buffer_h=max(0.0, buf), reset_before=rb)
+    return Knobs(
+        lead_h=float(lead_h if lead_h is not None else cfg.get("lead_h", Knobs.lead_h)),
+        util=float(util if util is not None else cfg.get("util", Knobs.util)),
+        default_k=float(default_k if default_k is not None else cfg.get("default_k", DEFAULT_K)),
+        providers=provs,
+    )
 
 
 @dataclass
@@ -132,23 +229,37 @@ def evaluate(provider: str, family: str, weekly_pct: float, weekly_reset: int,
              short_pct: float | None, short_reset: int, k: float | None, k_source: str,
              window_h: float, knobs: Knobs, now: float | None = None) -> Surplus:
     now = now if now is not None else time.time()
-    hours = max(0.0, (weekly_reset - now) / 3600.0) if weekly_reset else 0.0
+    advertised_reset = int(weekly_reset or 0)
     notes: list[str] = []
+    if not advertised_reset or advertised_reset <= now:
+        return Surplus(provider=provider, family=family, state="UNKNOWN", weekly_left=float(weekly_pct),
+                       ceiling_now=None, ceiling_lead=None, k=k, k_source=k_source, window_h=window_h,
+                       hours_to_reset=0.0, deadline_ts=0, weekly_reset_ts=advertised_reset,
+                       notes=["no weekly reset time"])
+    effective_reset = advertised_reset
+    ov = knobs.providers.get(f"{provider}/{family}") or knobs.providers.get(provider)
+    if ov:
+        if ov.early_reset_buffer_h > 0:
+            buffered = int(advertised_reset - ov.early_reset_buffer_h * 3600)
+            if buffered < effective_reset:
+                effective_reset = buffered
+                notes.append(f"early-reset buffer -{ov.early_reset_buffer_h:g}h")
+        if ov.reset_before > now and ov.reset_before < effective_reset:
+            effective_reset = ov.reset_before
+            notes.append(f"reset override {_fmt_ts(ov.reset_before)}")
+    hours = max(0.0, (effective_reset - now) / 3600.0)
     base = dict(provider=provider, family=family, weekly_left=float(weekly_pct), k=k,
                 k_source=k_source, window_h=window_h, hours_to_reset=hours,
-                weekly_reset_ts=int(weekly_reset or 0))
-    if not weekly_reset or weekly_reset <= now:
-        return Surplus(state="UNKNOWN", ceiling_now=None, ceiling_lead=None, deadline_ts=0,
-                       notes=["no weekly reset time"], **base)
+                weekly_reset_ts=int(effective_reset))
     if short_pct is None or k is None:
         # No short window cap: only time limits burn; never call it lost.
-        return Surplus(state="OK", ceiling_now=None, ceiling_lead=None, deadline_ts=int(weekly_reset),
-                       notes=["no short-window cap"], **base)
-    c_now = ceiling(now, k, window_h, short_pct, short_reset, weekly_reset)
+        return Surplus(state="OK", ceiling_now=None, ceiling_lead=None, deadline_ts=int(max(now, effective_reset)),
+                       notes=notes + ["no short-window cap"], **base)
+    c_now = ceiling(now, k, window_h, short_pct, short_reset, effective_reset)
     lead_at = now + knobs.lead_h * 3600
-    c_lead = ceiling(lead_at, k, window_h, short_pct, short_reset, weekly_reset)
+    c_lead = ceiling(lead_at, k, window_h, short_pct, short_reset, effective_reset)
     # Deadline: latest start time whose util-scaled ceiling still covers weekly_left.
-    deadline = _deadline(now, weekly_pct, k, window_h, short_pct, short_reset, weekly_reset, knobs.util)
+    deadline = _deadline(now, weekly_pct, k, window_h, short_pct, short_reset, effective_reset, knobs.util)
     if weekly_pct > c_now:
         state = "LOST"
         notes.append(f"~{weekly_pct - c_now:.0f} pts cannot be spent before reset")
@@ -161,7 +272,7 @@ def evaluate(provider: str, family: str, weekly_pct: float, weekly_reset: int,
 
 
 def _deadline(now, weekly_pct, k, window_h, short_pct, short_reset, weekly_reset, util) -> int:
-    lo, hi = now, float(weekly_reset)
+    lo, hi = now, max(now, float(weekly_reset))
     if util * ceiling(lo, k, window_h, short_pct, short_reset, weekly_reset) < weekly_pct:
         return int(now)
     for _ in range(40):
@@ -275,20 +386,25 @@ def compute_all(providers: list[str], knobs: Knobs, db_path: Path, ttl: int = 60
 def main(argv: list[str]) -> int:
     import argparse
     import json
-    ap = argparse.ArgumentParser(prog="aiswarm quota surplus",
-                                 description="Will weekly quota expire unspent? Exit 3 if any RISK/LOST.")
+    ap = argparse.ArgumentParser(
+        prog="aiswarm quota surplus",
+        description="Will weekly quota expire unspent? Exit 3 if any RISK/LOST. "
+                    "Loads per-provider overrides (early_reset_buffer_h, reset_before) from "
+                    "~/.config/aiswarm/config.yaml and .aiswarm/config.yaml under `surplus.providers`.",
+    )
     ap.add_argument("provider", nargs="*", help="claude codex agy grok (default: all)")
     ap.add_argument("--json", action="store_true")
-    ap.add_argument("--lead", type=float, default=Knobs.lead_h, help="Hours of idling to look ahead (default 5)")
-    ap.add_argument("--util", type=float, default=Knobs.util, help="Fraction of the ceiling a swarm really burns (default 0.75)")
-    ap.add_argument("--default-k", type=float, default=DEFAULT_K, help="Weekly pts per short window when history is thin")
+    ap.add_argument("--lead", type=float, default=None, help="Hours of idling to look ahead (default: config or 5)")
+    ap.add_argument("--util", type=float, default=None, help="Fraction of the ceiling a swarm really burns (default: config or 0.75)")
+    ap.add_argument("--default-k", type=float, default=None, help="Weekly pts per short window when history is thin")
     ap.add_argument("--db", type=Path, default=None)
     ap.add_argument("--ttl", type=int, default=600)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args(argv)
     providers = [QUOTA_AGENT_MAP.get(p, p) for p in a.provider] or list(PAIRS)
     db = a.db or QUOTA_DB
-    res = compute_all(providers, Knobs(a.lead, a.util, a.default_k), db, a.ttl, a.force)
+    knobs = knobs_from_config(lead_h=a.lead, util=a.util, default_k=a.default_k)
+    res = compute_all(providers, knobs, db, a.ttl, a.force)
     if a.json:
         print(json.dumps([s.to_dict() for s in res], indent=2))
     else:

@@ -73,7 +73,7 @@ def cmd_status(providers: list[str]) -> None:
             print(f"    {status} {label:30} {pct:5.1f}% remaining  Resets: {reset_display}")
 
         surplus_items = quota_surplus.surplus_for(
-            provider, limits, quota_surplus.read_rows(QUOTA_DB, provider), quota_surplus.Knobs()
+            provider, limits, quota_surplus.read_rows(QUOTA_DB, provider), quota_surplus.knobs_from_config()
         )
         for sline in quota_surplus.format_inline(surplus_items):
             print(f"    ↳ {sline}")

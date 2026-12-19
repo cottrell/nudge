@@ -315,3 +315,69 @@ def test_format_inline():
     assert lines[0].startswith("surplus: OK (burnable 200%, start by ")
     assert lines[1].startswith("surplus [gemini]: RISK (burnable 42% vs 38% left, start by ")
     assert lines[2] == "surplus: LOST (~9% unspendable; burnable 31% vs 40% left)"
+
+
+def test_provider_early_reset_buffer_and_isolation():
+    now = ts("2026-12-19T12:00+00:00")
+    reset = int(now + 80 * 3600)
+    lim = [{"label": "weekly", "pct": 80, "reset_ts": reset},
+           {"label": "5h", "pct": 100, "reset_ts": int(now + 5 * 3600)}]
+    knobs = qs.Knobs(providers={"codex": qs.ProviderOverride(early_reset_buffer_h=72)})
+    (codex,) = qs.surplus_for("codex", lim, [], knobs, now=now)
+    assert codex.state == "LOST"
+    assert codex.hours_to_reset == 8.0
+    assert any("early-reset buffer" in n for n in codex.notes)
+    # Claude is untouched by codex override
+    lim_c = [{"label": "weekly", "pct": 80, "reset_ts": reset},
+             {"label": "session", "pct": 100, "reset_ts": int(now + 5 * 3600)}]
+    (claude,) = qs.surplus_for("claude", lim_c, [], knobs, now=now)
+    assert claude.state == "OK" and claude.hours_to_reset == 80.0
+    # Buffer exceeding remaining time -> LOST (not UNKNOWN)
+    knobs_big = qs.Knobs(providers={"codex": qs.ProviderOverride(early_reset_buffer_h=96)})
+    (codex_past,) = qs.surplus_for("codex", lim, [], knobs_big, now=now)
+    assert codex_past.state == "LOST" and codex_past.ceiling_now == 0.0
+
+
+def test_provider_reset_before_override_and_expiry():
+    now = ts("2026-12-25T12:00+00:00")
+    reset = int(now + 120 * 3600)
+    lim = [{"label": "weekly", "pct": 80, "reset_ts": reset},
+           {"label": "5h", "pct": 100, "reset_ts": int(now + 5 * 3600)}]
+    # Future reset_before (12h away) forces LOST
+    rb = qs.parse_reset_before("2026-12-26T00:00Z")
+    knobs = qs.Knobs(providers={"codex": qs.ProviderOverride(reset_before=rb)})
+    (s,) = qs.surplus_for("codex", lim, [], knobs, now=now)
+    assert s.state == "LOST" and s.weekly_reset_ts == rb
+    assert any("reset override" in n for n in s.notes)
+    # Expired reset_before is ignored
+    after = ts("2026-12-26T01:00+00:00")
+    lim2 = [{"label": "weekly", "pct": 80, "reset_ts": int(after + 120 * 3600)},
+            {"label": "5h", "pct": 100, "reset_ts": int(after + 5 * 3600)}]
+    (s2,) = qs.surplus_for("codex", lim2, [], knobs, now=after)
+    assert s2.state == "OK" and s2.weekly_reset_ts == int(after + 120 * 3600)
+
+
+def test_load_surplus_config_merges_providers(tmp_path, monkeypatch):
+    user_cfg = tmp_path / "user.yaml"
+    repo_cfg = tmp_path / "repo.yaml"
+    user_cfg.write_text(
+        "surplus:\n"
+        "  lead_h: 6\n"
+        "  providers:\n"
+        "    codex:\n"
+        "      early_reset_buffer_h: 72\n"
+        "      reset_before: '2026-12-26T00:00Z'\n"
+    )
+    repo_cfg.write_text(
+        "surplus:\n"
+        "  providers:\n"
+        "    agy:\n"
+        "      early_reset_buffer_h: 24\n"
+    )
+    monkeypatch.setenv("AISWARM_USER_CONFIG", str(user_cfg))
+    loaded = qs.load_surplus_config(repo_cfg)
+    knobs = qs.knobs_from_config(loaded)
+    assert knobs.lead_h == 6.0
+    assert knobs.providers["codex"].early_reset_buffer_h == 72.0
+    assert knobs.providers["codex"].reset_before == qs.parse_reset_before("2026-12-26T00:00Z")
+    assert knobs.providers["agy"].early_reset_buffer_h == 24.0

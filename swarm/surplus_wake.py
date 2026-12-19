@@ -34,13 +34,6 @@ FILLER = [
 PING_DIR = Path(os.environ.get("AISWARM_SURPLUS_DIR") or Path.home() / ".local/share/aiswarm/surplus")
 
 
-def _user_config_path() -> Path:
-    if os.environ.get("AISWARM_USER_CONFIG"):
-        return Path(os.environ["AISWARM_USER_CONFIG"]).expanduser()
-    xdg = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    return xdg / "aiswarm" / "config.yaml"
-
-
 def has_pending(session: str, pane: str) -> bool:
     """Direct, broadcast, or unclaimed `any` work waiting: an idle pane will get it soon, so do not pile on."""
     return bool(get_pending_events(session, pane) or get_pending_broadcasts(session, pane)
@@ -49,22 +42,8 @@ def has_pending(session: str, pane: str) -> bool:
 
 def settings(cfg) -> dict:
     out = dict(DEFAULTS)
-    try:
-        import yaml
-    except Exception:
-        yaml = None
-    if yaml is not None:
-        for path in (_user_config_path(), getattr(cfg, "path", None)):
-            if not path:
-                continue
-            try:
-                p = Path(path)
-                if p.exists():
-                    raw = yaml.safe_load(p.read_text()) or {}
-                    if isinstance(raw.get("surplus"), dict):
-                        out.update(raw["surplus"])
-            except Exception:
-                pass
+    loaded = qs.load_surplus_config(getattr(cfg, "path", None))
+    out.update(loaded)
     if not out.get("alert_command") and os.environ.get("AISWARM_ALERT_CMD"):
         out["alert_command"] = os.environ["AISWARM_ALERT_CMD"]
     return out
@@ -163,7 +142,7 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
             agents[p.pane] = (a, p.command)
     if not agents:
         return []
-    knobs = qs.Knobs(float(st["lead_h"]), float(st["util"]))
+    knobs = qs.knobs_from_config(st)
     if compute is None:
         compute = lambda provs: qs.compute_all(provs, knobs, qs.QUOTA_DB, ttl=int(st["ttl"]))
     results = compute(sorted({a for a, _ in agents.values()}))

@@ -6,6 +6,7 @@ title: >-
 status: To Do
 assignee: []
 created_date: '2026-12-19T11:20:45Z'
+updated_date: '2026-12-19T11:31:56Z'
 labels: []
 dependencies: []
 ---
@@ -20,6 +21,6 @@ Follow-up / umbrella with TASK-97 from council-data Dec 17-19 incident where Cla
 <!-- AC:BEGIN -->
 - [ ] #1 Design/implement dynamic babysit target selection (pick idle pane passing quota-gate with highest surplus)
 - [ ] #2 Add rate-limited phone-ping when aiswarm tasks queue is empty while a pane is in surplus RISK
-- [ ] #3 Add configurable early-reset safety buffer in quota-gate alongside TASK-97 expiring-reset burn override
+- [x] #3 Add configurable early-reset safety buffer in quota-gate alongside TASK-97 expiring-reset burn override
 - [ ] #4 Document the quota-burn / scout setup in aiswarm instructions
 <!-- AC:END -->

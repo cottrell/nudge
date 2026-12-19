@@ -987,7 +987,7 @@ def main(argv: list[str] | None = None) -> int:
                                 reset_str = f" (resets {lim['reset']})" if lim['reset'] else ""
                                 out_lines.append(f"  - {lbl}{lim['pct']}%{reset_str}")
                             surplus_items = quota_surplus.surplus_for(
-                                agent, limits, quota_surplus.read_rows(QUOTA_DB, agent), quota_surplus.Knobs()
+                                agent, limits, quota_surplus.read_rows(QUOTA_DB, agent), quota_surplus.knobs_from_config()
                             )
                             for sline in quota_surplus.format_inline(surplus_items):
                                 out_lines.append(f"  - {sline}")
