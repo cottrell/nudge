@@ -25,7 +25,6 @@ try:
     from .common import (
         ROOT_DIR,
         SwarmConfig,
-        TasksSpec,
         effective_config_dict,
         get_pending_events,
         get_events,
@@ -41,7 +40,6 @@ except ImportError:
     from common import (
         ROOT_DIR,
         SwarmConfig,
-        TasksSpec,
         effective_config_dict,
         get_pending_events,
         get_events,
