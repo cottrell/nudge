@@ -91,7 +91,7 @@ def _pane_surplus(results: list[qs.Surplus], agent: str, command: str) -> qs.Sur
 def _rank_key(s: qs.Surplus | None) -> tuple:
     if s is None:
         return (0, -1, 0.0, 0.0)
-    has_override = 1 if any("reset override" in n for n in s.notes) else 0
+    has_override = 1 if any("reset override" in n or "banked reset" in n for n in s.notes) else 0
     st_rank = STATE_RANK.get(s.state, -1)
     ratio = (s.weekly_left / s.ceiling_now) if (s.ceiling_now and s.ceiling_now > 0) else (s.weekly_left / 100.0)
     return (has_override, st_rank, ratio, s.weekly_left)

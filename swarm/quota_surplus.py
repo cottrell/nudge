@@ -37,6 +37,7 @@ LEARN_DAYS = 21
 class ProviderOverride:
     early_reset_buffer_h: float = 0.0
     reset_before: int = 0  # epoch seconds; 0 = unset
+    banked_resets: tuple[int, ...] = ()  # expiry epochs (0 = no expiry)
 
 
 @dataclass
@@ -114,6 +115,18 @@ def load_surplus_config(repo_cfg_path: Path | str | None = None) -> dict:
     return out
 
 
+def _parse_banked_resets(val) -> tuple[int, ...]:
+    if not isinstance(val, list):
+        return ()
+    out: list[int] = []
+    for item in val:
+        if isinstance(item, dict):
+            out.append(parse_reset_before(item.get("expires_at")))
+        else:
+            out.append(parse_reset_before(item))
+    return tuple(out)
+
+
 def knobs_from_config(cfg: dict | None = None, *, lead_h: float | None = None,
                       util: float | None = None, default_k: float | None = None) -> Knobs:
     cfg = cfg if cfg is not None else load_surplus_config()
@@ -125,8 +138,11 @@ def knobs_from_config(cfg: dict | None = None, *, lead_h: float | None = None,
                 continue
             buf = float(pcfg.get("early_reset_buffer_h") or 0.0)
             rb = parse_reset_before(pcfg.get("reset_before"))
-            if buf > 0 or rb > 0:
-                provs[str(name)] = ProviderOverride(early_reset_buffer_h=max(0.0, buf), reset_before=rb)
+            br = _parse_banked_resets(pcfg.get("banked_resets"))
+            if buf > 0 or rb > 0 or br:
+                provs[str(name)] = ProviderOverride(
+                    early_reset_buffer_h=max(0.0, buf), reset_before=rb, banked_resets=br,
+                )
     return Knobs(
         lead_h=float(lead_h if lead_h is not None else cfg.get("lead_h", Knobs.lead_h)),
         util=float(util if util is not None else cfg.get("util", Knobs.util)),
@@ -267,6 +283,14 @@ def evaluate(provider: str, family: str, weekly_pct: float, weekly_reset: int,
         state = "RISK"
     else:
         state = "OK"
+    if ov and ov.banked_resets and weekly_pct > 0:
+        active = [exp for exp in ov.banked_resets if exp == 0 or exp > now]
+        if active:
+            if state == "OK":
+                state = "RISK"
+            timed = [e for e in active if e > 0]
+            exp_txt = f"expires {_fmt_ts(min(timed))}; " if timed else ""
+            notes.append(f"banked reset x{len(active)} ({exp_txt}burn ASAP to redeem)")
     return Surplus(state=state, ceiling_now=c_now, ceiling_lead=c_lead, deadline_ts=deadline,
                    notes=notes, **base)
 

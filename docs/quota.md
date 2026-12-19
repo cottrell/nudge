@@ -61,15 +61,18 @@ surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.y
   min_burnable: 2      # no wake when fewer weekly pts than this are still burnable
   providers:           # optional per-provider (or provider/family) reset overrides
     codex:
-      early_reset_buffer_h: 72           # subtract from advertised weekly reset (e.g. for early-resetting providers)
-      reset_before: "2026-12-26T00:00Z"  # one-time expiring reset target (UTC ISO); auto-ignored once passed
+      early_reset_buffer_h: 72           # subtract from advertised weekly reset (for providers that reset early)
+      banked_resets:                     # one-time manual Full Resets in your account inventory
+        - expires_at: "2026-12-26T06:02Z"
     agy:
       early_reset_buffer_h: 24
 ```
 
-`aiswarm quota surplus` (and `aiswarm quota` / `aiswarm-quota status`) automatically loads `surplus` from `~/.config/aiswarm/config.yaml` merged with `.aiswarm/config.yaml` (deep-merging `providers`). Effective reset is `min(advertised_reset - early_reset_buffer_h, reset_before)` (ignoring `reset_before` once in the past). If `early_reset_buffer_h` pushes the effective reset past `now` while the advertised reset is still in the future, `ceiling_now` is `0` (`LOST`, not `UNKNOWN`).
+`aiswarm quota surplus` (and `aiswarm quota` / `aiswarm-quota status`) automatically loads `surplus` from `~/.config/aiswarm/config.yaml` merged with `.aiswarm/config.yaml` (deep-merging `providers`).
 
-To record a one-time promotional reset (e.g. Codex): check `/usage` → `Redeem Reset` manually (do not automate navigating `Redeem Reset` to avoid accidental redemption), then set `surplus.providers.<provider>.reset_before` in `~/.config/aiswarm/config.yaml`.
+- **`early_reset_buffer_h`**: subtracts N hours from the provider's advertised weekly reset (useful when a provider routinely resets early). If the buffer pushes the effective reset past `now` while the advertised reset is still in the future, `ceiling_now` is `0` (`LOST`, not `UNKNOWN`).
+- **`banked_resets`**: records one-time manual resets you hold (e.g. Codex `/usage` → `2. Redeem Reset`; do not automate navigating that menu to avoid accidental redemption). Because redeeming a Full Reset starts a new rolling 7-day clock, waiting until the expiry date pushes your *next* normal weekly reset back day-for-day. Any unexpired entry in `banked_resets` therefore immediately marks the provider `RISK` (`burn ASAP to redeem`) while `weekly_left > 0`, so gates allow burning down to ~0% and redeeming early. Remove the entry once redeemed; if forgotten, it auto-expires after `expires_at`.
+- **`reset_before`** (optional): synthetic earlier weekly reset timestamp if you want to pace toward a specific cutoff without a banked reset.
 
 ## External quota gates
 

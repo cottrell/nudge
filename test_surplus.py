@@ -474,3 +474,29 @@ def test_dynamic_babysit_ranks_surplus_honors_categories_and_clears(tmp_path):
         gate_fn=lambda a: False,
     )
     assert acts2 == [{"job": "job-0", "pane": "0.8", "reason": "fallback"}]
+
+
+def test_banked_resets_forces_risk_immediately_and_auto_expires(tmp_path, monkeypatch):
+    user_cfg = tmp_path / "user.yaml"
+    user_cfg.write_text(
+        "surplus:\n"
+        "  providers:\n"
+        "    codex:\n"
+        "      banked_resets:\n"
+        "        - expires_at: '2026-12-26T06:02Z'\n"
+    )
+    monkeypatch.setenv("AISWARM_USER_CONFIG", str(user_cfg))
+    knobs = qs.knobs_from_config(qs.load_surplus_config(tmp_path / "none.yaml"))
+    now = ts("2026-12-19T12:00+00:00")
+    # Even with 150h left on weekly reset, banked_resets forces RISK immediately
+    lim = [{"label": "weekly", "pct": 80, "reset_ts": int(now + 150 * 3600)},
+           {"label": "5h", "pct": 100, "reset_ts": int(now + 5 * 3600)}]
+    (s,) = qs.surplus_for("codex", lim, [], knobs, now=now)
+    assert s.state == "RISK"
+    assert any("banked reset x1" in n for n in s.notes)
+    # After expiry, banked reset is ignored and state returns to OK
+    after = ts("2026-12-26T07:00+00:00")
+    lim2 = [{"label": "weekly", "pct": 80, "reset_ts": int(after + 150 * 3600)},
+            {"label": "5h", "pct": 100, "reset_ts": int(after + 5 * 3600)}]
+    (s2,) = qs.surplus_for("codex", lim2, [], knobs, now=after)
+    assert s2.state == "OK"
