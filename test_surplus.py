@@ -572,3 +572,16 @@ def test_dynamic_babysit_skips_exhausted_short_window_and_avoids_pane_collision(
         {"job": "second", "pane": "0.1", "reason": "surplus"},
     ]
     assert sent == [("0.0", "run scout pass"), ("0.1", "second job")]
+
+
+def test_short_window_exhausted_branches():
+    now = 10000.0
+    base = dict(provider="codex", family="codex", state="RISK", weekly_left=50,
+                ceiling_now=40, ceiling_lead=30, k=12.5, k_source="t", window_h=5,
+                hours_to_reset=12, deadline_ts=0, weekly_reset_ts=int(now + 12 * 3600))
+    assert not qs.Surplus(**base, short_pct=None, short_reset_ts=0).short_window_exhausted(now)
+    assert not qs.Surplus(**base, short_pct=5, short_reset_ts=int(now + 60)).short_window_exhausted(now)
+    assert qs.Surplus(**base, short_pct=0, short_reset_ts=0).short_window_exhausted(now)
+    assert qs.Surplus(**base, short_pct=0, short_reset_ts=int(now + 60)).short_window_exhausted(now)
+    assert not qs.Surplus(**base, short_pct=0, short_reset_ts=int(now)).short_window_exhausted(now)
+    assert not qs.Surplus(**base, short_pct=0, short_reset_ts=int(now - 1)).short_window_exhausted(now)
