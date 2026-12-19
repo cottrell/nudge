@@ -413,7 +413,7 @@ def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(
         prog="aiswarm quota surplus",
         description="Will weekly quota expire unspent? Exit 3 if any RISK/LOST. "
-                    "Loads per-provider overrides (early_reset_buffer_h, reset_before) from "
+                    "Loads per-provider overrides (early_reset_buffer_h, banked_resets, reset_before) from "
                     "~/.config/aiswarm/config.yaml and .aiswarm/config.yaml under `surplus.providers`.",
     )
     ap.add_argument("provider", nargs="*", help="claude codex agy grok (default: all)")

@@ -56,7 +56,8 @@ surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.y
   lead_h: 5
   util: 0.75
   ping: true
-  alert_command: null  # e.g. "notify-send {title} {message}"
+  alert_command: null  # e.g. "notify-send {title} {message}" (string or argv list)
+  empty_queue_alert_cooldown_secs: 43200  # 12h per provider/family; resets on task claim
   ttl: 1800            # quota cache TTL for probes
   min_burnable: 2      # no wake when fewer weekly pts than this are still burnable
   providers:           # optional per-provider (or provider/family) reset overrides
@@ -68,33 +69,33 @@ surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.y
       early_reset_buffer_h: 24
 ```
 
-`aiswarm quota surplus` (and `aiswarm quota` / `aiswarm-quota status`) automatically loads `surplus` from `~/.config/aiswarm/config.yaml` merged with `.aiswarm/config.yaml` (deep-merging `providers`).
+`aiswarm quota surplus` (and `aiswarm quota` / `aiswarm-quota status`) automatically loads `surplus` from `~/.config/aiswarm/config.yaml` (respects `$XDG_CONFIG_HOME` / `$AISWARM_USER_CONFIG`) merged with `.aiswarm/config.yaml` (deep-merging `providers`).
 
-- **`early_reset_buffer_h`**: subtracts N hours from the provider's advertised weekly reset (useful when a provider routinely resets early). If the buffer pushes the effective reset past `now` while the advertised reset is still in the future, `ceiling_now` is `0` (`LOST`, not `UNKNOWN`).
-- **`banked_resets`**: records one-time manual resets you hold (e.g. Codex `/usage` → `2. Redeem Reset`; do not automate navigating that menu to avoid accidental redemption). Because redeeming a Full Reset starts a new rolling 7-day clock, waiting until the expiry date pushes your *next* normal weekly reset back day-for-day. Any unexpired entry in `banked_resets` therefore immediately marks the provider `RISK` (`burn ASAP to redeem`) while `weekly_left > 0`, so gates allow burning down to ~0% and redeeming early. Remove the entry once redeemed; if forgotten, it auto-expires after `expires_at`.
-- **`reset_before`** (optional): synthetic earlier weekly reset timestamp if you want to pace toward a specific cutoff without a banked reset.
+- **`early_reset_buffer_h`**: subtracts N hours from the provider's advertised weekly reset (useful when a provider routinely resets earlier than its UI timestamp). If the buffer pushes the effective reset past `now` while the advertised reset is still in the future, `ceiling_now` is `0` (`LOST`, not `UNKNOWN`).
+- **`banked_resets`**: records one-time manual resets you hold (e.g. Codex `/usage` → `2. Redeem Reset`; do not automate navigating that menu to avoid accidental redemption). `expires_at` accepts UTC ISO-8601, epoch seconds, or omit/0 for no expiry. Because redeeming a Full Reset starts a new rolling 7-day clock, waiting until the expiry date pushes your *next* normal weekly reset back day-for-day. Any unexpired entry in `banked_resets` therefore immediately marks the provider `RISK` (`burn ASAP to redeem`) while `weekly_left > 0`, tripping external gates (exit `3`) and `dynamic_babysit` priority so you can burn down to ~0% and redeem early. Remove the entry once redeemed; if forgotten, it auto-expires after `expires_at`.
+- **`reset_before`** (optional): synthetic earlier weekly reset timestamp if you want to pace toward a specific cutoff without a banked reset (ignored once in the past).
 
 ## External quota gates
 
-External gate scripts can call `aiswarm quota surplus <agent>` (exit code `3` when RISK/LOST, or `--json`) to relax reserve floors near reset. Per-provider `early_reset_buffer_h` and `reset_before` overrides apply automatically to those calls.
+External gate scripts can call `aiswarm quota surplus <agent>` (exit code `3` when RISK/LOST, or `--json`) to relax reserve floors near reset. Per-provider `early_reset_buffer_h`, `banked_resets`, and `reset_before` overrides apply automatically to those calls.
 
 ## Empty-queue surplus alert (TASK-98)
 
-When `tasks` is enabled for a swarm and `list_candidate_tasks` returns 0 ready tasks while a provider/family is in `RISK`/`LOST` and at least one tasks-enabled pane for that provider is idle, `surplus_wake` fires `surplus.alert_command` with a rate limit (`empty_queue_alert_cooldown_secs`, default `43200` = 12h per provider/family, resetting once a task is claimed). The message includes remaining %, hours to reset, and count of `auto-proposed` tasks waiting to be promoted.
+When `tasks` is enabled for a swarm (alongside `surplus.enabled: true`, `surplus.ping: true`, and `alert_command` or `$AISWARM_ALERT_CMD`) and `list_candidate_tasks` returns 0 ready tasks while a provider/family is in `RISK`/`LOST` and at least one `tasks.enabled` pane for that provider is idle, `surplus_wake` fires `surplus.alert_command` with an in-memory rate limit (`empty_queue_alert_cooldown_secs`, default `43200` = 12h per provider/family, resetting once a task is claimed). The message includes remaining %, hours to reset, and count of Backlog.md `To Do` tasks labeled `auto-proposed` waiting to be promoted.
 
 ## Dynamic babysit target selection (TASK-98)
 
-For periodic slow-kick / scout jobs that shouldn't be hard-pinned to one provider, configure top-level `dynamic_babysit` (a dict or list of dicts) in the repo's `.aiswarm/config.yaml`:
+For periodic slow-kick / scout jobs that shouldn't be hard-pinned to one provider, configure top-level `dynamic_babysit` (a dict or list of dicts; optional `name` per job) in the repo's `.aiswarm/config.yaml`:
 
 ```yaml
 dynamic_babysit:
   enabled: true
   interval_secs: 7200
   categories: [light]          # optional; filter panes by category
-  fallback_pane: "0.8"         # optional; used if all eligible panes are gated
+  fallback_pane: "0.8"         # optional; used if all eligible panes are gated (only checks idle/not-busy/not-pending)
   clear_before: true           # default true: send /clear before prompt
-  gate_cmd: "quota-gate"       # optional; runs `<gate_cmd> <agent>` (exit 0 = ALLOW)
+  gate_cmd: "quota-gate"       # optional; runs `<gate_cmd> <agent>` (normalized, e.g. agy; exit 0 = ALLOW)
   prompt_file: ".aiswarm/prompts/scout.md"  # or inline `prompt: "..."`
 ```
 
-`session_worker.py` picks whichever idle, non-busy, `tasks_enabled` pane (never interactive panes) has the highest quota surplus—ranking active `reset_before` overrides and `RISK`/`LOST` states first—and sends `/clear` before the prompt.
+`session_worker.py` evaluates `dynamic_babysit` on the `surplus.poll_secs` cadence (default 600s, even if `surplus.enabled: false`; `last_run` is in-memory). It picks whichever idle, non-busy pane with `monitor: true`, `comms: true`, and `tasks.enabled: true` (excluding interactive panes) has the highest quota surplus—ranking active `banked_resets`, `reset_before` overrides, and `RISK`/`LOST` states first—and sends `/clear` before the prompt.
