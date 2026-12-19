@@ -500,3 +500,72 @@ def test_banked_resets_forces_risk_immediately_and_auto_expires(tmp_path, monkey
             {"label": "5h", "pct": 100, "reset_ts": int(after + 5 * 3600)}]
     (s2,) = qs.surplus_for("codex", lim2, [], knobs, now=after)
     assert s2.state == "OK"
+    # At 0% weekly_left, banked reset does not force RISK
+    lim3 = [{"label": "weekly", "pct": 0, "reset_ts": int(now + 150 * 3600)},
+            {"label": "5h", "pct": 100, "reset_ts": int(now + 5 * 3600)}]
+    (s3,) = qs.surplus_for("codex", lim3, [], knobs, now=now)
+    assert s3.state == "OK"
+
+
+def test_dynamic_babysit_skips_exhausted_short_window_and_avoids_pane_collision(tmp_path):
+    import dynamic_babysit as db
+    (tmp_path / "scout.md").write_text("run scout pass\n")
+    cfg = _cfg(tmp_path, [
+        ("0.0", "codex", "codex"),
+        ("0.1", "claude", "claude"),
+    ], extra=(
+        "dynamic_babysit:\n"
+        "  - name: first\n"
+        "    interval_secs: 3600\n"
+        "    clear_before: false\n"
+        "    prompt_file: scout.md\n"
+        "  - name: second\n"
+        "    interval_secs: 3600\n"
+        "    clear_before: false\n"
+        "    prompt: 'second job'\n"
+    ))
+    for p in cfg.panes:
+        p.tasks_enabled = True
+
+    now = 10000.0
+    codex_exhausted = qs.Surplus(
+        provider="codex", family="codex", state="RISK", weekly_left=90,
+        ceiling_now=80, ceiling_lead=60, k=12.5, k_source="t", window_h=5,
+        hours_to_reset=12, deadline_ts=0, weekly_reset_ts=int(now + 12 * 3600),
+        short_pct=0, short_reset_ts=int(now + 3600),
+        notes=["banked reset x1 (expires Sat 06:02; burn ASAP to redeem)"],
+    )
+    claude_ok = qs.Surplus(
+        provider="claude", family="claude", state="OK", weekly_left=50,
+        ceiling_now=100, ceiling_lead=80, k=12.5, k_source="t", window_h=5,
+        hours_to_reset=50, deadline_ts=0, weekly_reset_ts=int(now + 50 * 3600),
+        short_pct=80, short_reset_ts=int(now + 3600),
+    )
+    sent = []
+    state = {}
+    # codex short window is 0% (future reset) -> skipped; first job takes 0.1, second job has no pane left
+    acts = db.tick(
+        cfg, state, now,
+        compute=lambda provs: [codex_exhausted, claude_ok],
+        busy_panes=set(), monitor=lambda p: "idle", pending=lambda p: False,
+        send=lambda p, m: sent.append((p, m)),
+    )
+    assert acts == [{"job": "first", "pane": "0.1", "reason": "surplus"}]
+    assert sent == [("0.1", "run scout pass")]
+
+    # Once codex short_reset_ts has passed, codex is eligible and banked reset outranks claude
+    codex_ready = qs.Surplus(
+        **{**codex_exhausted.__dict__, "short_reset_ts": int(now - 60)}
+    )
+    sent.clear()
+    acts2 = db.tick(
+        cfg, {}, now,
+        compute=lambda provs: [codex_ready, claude_ok],
+        busy_panes=set(), monitor=lambda p: "idle", pending=lambda p: False,
+        send=lambda p, m: sent.append((p, m)),
+    )
+    assert acts2 == [
+        {"job": "first", "pane": "0.0", "reason": "surplus"},
+        {"job": "second", "pane": "0.1", "reason": "surplus"},
+    ]
+    assert sent == [("0.0", "run scout pass"), ("0.1", "second job")]
