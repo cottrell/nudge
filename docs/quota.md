@@ -69,6 +69,8 @@ surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.y
 
 `aiswarm quota surplus` (and `aiswarm quota` / `aiswarm-quota status`) automatically loads `surplus` from `~/.config/aiswarm/config.yaml` merged with `.aiswarm/config.yaml` (deep-merging `providers`). Effective reset is `min(advertised_reset - early_reset_buffer_h, reset_before)` (ignoring `reset_before` once in the past). If `early_reset_buffer_h` pushes the effective reset past `now` while the advertised reset is still in the future, `ceiling_now` is `0` (`LOST`, not `UNKNOWN`).
 
+To record a one-time promotional reset (e.g. Codex): check `/usage` → `Redeem Reset` manually (do not automate navigating `Redeem Reset` to avoid accidental redemption), then set `surplus.providers.<provider>.reset_before` in `~/.config/aiswarm/config.yaml`.
+
 ## External quota gates
 
 External gate scripts can call `aiswarm quota surplus <agent>` (exit code `3` when RISK/LOST, or `--json`) to relax reserve floors near reset. Per-provider `early_reset_buffer_h` and `reset_before` overrides apply automatically to those calls.
