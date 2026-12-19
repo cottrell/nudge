@@ -23,7 +23,8 @@ except ImportError:
                         log_send, query_monitor_state)
 
 DEFAULTS = {"enabled": True, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
-            "util": 0.75, "ping": True, "alert_command": None, "ttl": 1800, "min_burnable": 2.0}
+            "util": 0.75, "ping": True, "alert_command": None, "ttl": 1800, "min_burnable": 2.0,
+            "empty_queue_alert_cooldown_secs": 43200}
 FILLER = [
     "add or tighten tests for recently changed code",
     "review the last ~10 commits for bugs; fix real ones",
@@ -100,6 +101,16 @@ def build_prompt(s: qs.Surplus, task: str | None, seq: int) -> str:
     return f"{head}\n{body}\n{tail}"
 
 
+def _run_alert(cmd_spec, title: str, msg: str) -> bool:
+    if not cmd_spec:
+        return False
+    parts = list(cmd_spec) if isinstance(cmd_spec, (list, tuple)) else shlex.split(str(cmd_spec))
+    argv = [p.replace("{title}", title).replace("{message}", msg) for p in parts]
+    env = {**os.environ, "AISWARM_ALERT_TITLE": title, "AISWARM_ALERT_MESSAGE": msg}
+    subprocess.run(argv, check=False, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+    return True
+
+
 def _ping_once(cfg, s: qs.Surplus, alert_command=None) -> bool:
     """One alert per provider/family per weekly cycle (RISK or LOST), across all swarms.
     No-op unless `alert_command` (or $AISWARM_ALERT_CMD) is configured.
@@ -121,11 +132,82 @@ def _ping_once(cfg, s: qs.Surplus, alert_command=None) -> bool:
     title = f"{cfg.session_name} surplus-wake"
     msg = (f"{s.display_name} weekly quota {s.state}: {s.weekly_left:.0f}% left, resets "
            f"{time.strftime('%a %H:%M', time.localtime(s.weekly_reset_ts))}. Waking idle panes.")
-    parts = list(cmd_spec) if isinstance(cmd_spec, (list, tuple)) else shlex.split(str(cmd_spec))
-    argv = [p.replace("{title}", title).replace("{message}", msg) for p in parts]
-    env = {**os.environ, "AISWARM_ALERT_TITLE": title, "AISWARM_ALERT_MESSAGE": msg}
-    subprocess.run(argv, check=False, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-    return True
+    return _run_alert(cmd_spec, title, msg)
+
+
+def _queue_counts(cfg) -> tuple[int, int] | None:
+    """Return (ready_candidates, auto_proposed_count) when tasks are enabled, else None."""
+    try:
+        from . import tasksctl as tc
+    except ImportError:
+        import tasksctl as tc
+    try:
+        if not tc.is_group_enabled(cfg):
+            return None
+        ready = len(tc.list_candidate_tasks(cfg))
+        proposed = 0
+        try:
+            proc = tc._run_backlog(cfg, ["task", "list", "-s", "To Do", "-l", "auto-proposed", "--json", "--limit", "50"])
+            if proc.returncode == 0:
+                proposed = len(tc.parse_task_list_json(tc._json_or_raise(proc, "auto-proposed list")))
+        except Exception:
+            pass
+        return ready, proposed
+    except Exception:
+        return None
+
+
+def check_empty_queue_alerts(cfg, results: list[qs.Surplus], state: dict, now: float, *,
+                             st: dict, busy: set[str], monitor, pending,
+                             queue_counts=None, alert_fn=None) -> list[dict]:
+    """Rate-limited alert when tasks queue is empty while a provider is in RISK/LOST with an idle pane."""
+    cmd_spec = st.get("alert_command") or os.environ.get("AISWARM_ALERT_CMD")
+    if not st.get("ping") or (not cmd_spec and alert_fn is None):
+        return []
+    cooldown = float(st.get("empty_queue_alert_cooldown_secs", 43200))
+    last_alert: dict[tuple[str, str], float] = state.setdefault("last_empty_alert", {})
+    # Reset cooldown for any provider/family that currently holds an active task assignment.
+    for p in cfg.panes:
+        if p.pane in busy:
+            a = QUOTA_AGENT_MAP.get(p.agent or "", p.agent or "")
+            fam = pane_family(a, p.command) or a
+            last_alert.pop((a, fam), None)
+    qc = queue_counts(cfg) if queue_counts is not None else _queue_counts(cfg)
+    if qc is None or qc[0] > 0:
+        return []
+    _, proposed = qc
+    min_burn = float(st.get("min_burnable", 2.0))
+    fired: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for p in cfg.panes:
+        if not (p.monitor and p.comms and getattr(p, "tasks_enabled", True)):
+            continue
+        a = QUOTA_AGENT_MAP.get(p.agent or "", p.agent or "")
+        if a not in qs.PAIRS:
+            continue
+        s = at_risk(results, a, p.command, now, min_burn)
+        if s is None:
+            continue
+        key = (s.provider, s.family)
+        if key in seen:
+            continue
+        if p.pane in busy or pending(p.pane) or monitor(p.pane) != "idle":
+            continue
+        if key in last_alert and now - last_alert[key] < cooldown:
+            continue
+        seen.add(key)
+        hrs = max(0.0, s.hours_to_reset)
+        prop_part = f", {proposed} auto-proposed waiting" if proposed else ""
+        title = f"{cfg.session_name} empty queue"
+        msg = (f"{cfg.session_name}: {s.display_name} {s.weekly_left:.0f}% left "
+               f"(resets in {hrs:.0f}h), auto queue empty{prop_part}")
+        if alert_fn is not None:
+            alert_fn(title, msg)
+        else:
+            _run_alert(cmd_spec, title, msg)
+        last_alert[key] = now
+        fired.append({"provider": s.provider, "family": s.family, "state": s.state, "msg": msg})
+    return fired
 
 
 def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes=None,
@@ -181,4 +263,5 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
         last[pane] = now
         actions.append({"pane": pane, "provider": s.provider, "family": s.family, "state": s.state})
         print(f"surplus-wake {cfg.session_name}:{pane} {s.provider}/{s.family} {s.state}", flush=True)
+    check_empty_queue_alerts(cfg, results, state, now, st=st, busy=busy(), monitor=monitor, pending=pending)
     return actions

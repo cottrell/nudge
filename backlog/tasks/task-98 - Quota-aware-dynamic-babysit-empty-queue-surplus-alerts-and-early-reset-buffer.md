@@ -3,10 +3,10 @@ id: TASK-98
 title: >-
   Quota-aware dynamic babysit, empty-queue surplus alerts, and early-reset
   buffer
-status: To Do
+status: Done
 assignee: []
 created_date: '2026-12-19T11:20:45Z'
-updated_date: '2026-12-19T11:31:56Z'
+updated_date: '2026-12-19T11:40:56Z'
 labels: []
 dependencies: []
 ---
@@ -19,8 +19,8 @@ Follow-up / umbrella with TASK-97 from council-data Dec 17-19 incident where Cla
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Design/implement dynamic babysit target selection (pick idle pane passing quota-gate with highest surplus)
-- [ ] #2 Add rate-limited phone-ping when aiswarm tasks queue is empty while a pane is in surplus RISK
+- [x] #1 Design/implement dynamic babysit target selection (pick idle pane passing quota-gate with highest surplus)
+- [x] #2 Add rate-limited phone-ping when aiswarm tasks queue is empty while a pane is in surplus RISK
 - [x] #3 Add configurable early-reset safety buffer in quota-gate alongside TASK-97 expiring-reset burn override
-- [ ] #4 Document the quota-burn / scout setup in aiswarm instructions
+- [x] #4 Document the quota-burn / scout setup in aiswarm instructions
 <!-- AC:END -->

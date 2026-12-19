@@ -50,8 +50,11 @@ def tasks_enabled(cfg, now: float | None = None) -> bool:
 def _surplus_tick(cfg, state: dict) -> None:
     try:
         import surplus_wake
+        import dynamic_babysit
         from tasksctl import load_state
-        surplus_wake.tick(cfg, state, busy_panes=lambda: set((load_state(cfg).get("assignments") or {}).keys()))
+        busy = lambda: set((load_state(cfg).get("assignments") or {}).keys())
+        surplus_wake.tick(cfg, state, busy_panes=busy)
+        dynamic_babysit.tick(cfg, state.setdefault("dynamic_babysit", {}), busy_panes=busy)
     except Exception as exc:
         print(f"surplus wake error: {exc}", flush=True)
 

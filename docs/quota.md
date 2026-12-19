@@ -72,3 +72,24 @@ surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.y
 ## External quota gates
 
 External gate scripts can call `aiswarm quota surplus <agent>` (exit code `3` when RISK/LOST, or `--json`) to relax reserve floors near reset. Per-provider `early_reset_buffer_h` and `reset_before` overrides apply automatically to those calls.
+
+## Empty-queue surplus alert (TASK-98)
+
+When `tasks` is enabled for a swarm and `list_candidate_tasks` returns 0 ready tasks while a provider/family is in `RISK`/`LOST` and at least one tasks-enabled pane for that provider is idle, `surplus_wake` fires `surplus.alert_command` with a rate limit (`empty_queue_alert_cooldown_secs`, default `43200` = 12h per provider/family, resetting once a task is claimed). The message includes remaining %, hours to reset, and count of `auto-proposed` tasks waiting to be promoted.
+
+## Dynamic babysit target selection (TASK-98)
+
+For periodic slow-kick / scout jobs that shouldn't be hard-pinned to one provider, configure top-level `dynamic_babysit` (a dict or list of dicts) in the repo's `.aiswarm/config.yaml`:
+
+```yaml
+dynamic_babysit:
+  enabled: true
+  interval_secs: 7200
+  categories: [light]          # optional; filter panes by category
+  fallback_pane: "0.8"         # optional; used if all eligible panes are gated
+  clear_before: true           # default true: send /clear before prompt
+  gate_cmd: "quota-gate"       # optional; runs `<gate_cmd> <agent>` (exit 0 = ALLOW)
+  prompt_file: ".aiswarm/prompts/scout.md"  # or inline `prompt: "..."`
+```
+
+`session_worker.py` picks whichever idle, non-busy, `tasks_enabled` pane (never interactive panes) has the highest quota surplus—ranking active `reset_before` overrides and `RISK`/`LOST` states first—and sends `/clear` before the prompt.

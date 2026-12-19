@@ -381,3 +381,96 @@ def test_load_surplus_config_merges_providers(tmp_path, monkeypatch):
     assert knobs.providers["codex"].early_reset_buffer_h == 72.0
     assert knobs.providers["codex"].reset_before == qs.parse_reset_before("2026-12-26T00:00Z")
     assert knobs.providers["agy"].early_reset_buffer_h == 24.0
+
+
+def test_empty_queue_surplus_alert_rate_limit_and_reset(tmp_path):
+    cfg = _cfg(tmp_path, [("0.0", "claude", "claude"), ("0.1", "claude", "claude")])
+    cfg.panes[0].tasks_enabled = True
+    cfg.panes[1].tasks_enabled = False  # interactive pane
+    alerts = []
+    st = dict(sw.DEFAULTS, alert_command="echo {title} {message}", empty_queue_alert_cooldown_secs=43200)
+    state = {}
+    res = [_risk("claude", state="RISK")]
+    # Fires when queue empty, RISK, and tasks-enabled pane is idle
+    fired = sw.check_empty_queue_alerts(
+        cfg, res, state, 1000.0, st=st, busy=set(),
+        monitor=lambda p: "idle", pending=lambda p: False,
+        queue_counts=lambda c: (0, 3), alert_fn=lambda t, m: alerts.append((t, m)),
+    )
+    assert len(fired) == 1
+    assert "3 auto-proposed waiting" in alerts[0][1]
+    assert "claude" in alerts[0][1]
+    # Rate-limited within 12h
+    fired2 = sw.check_empty_queue_alerts(
+        cfg, res, state, 1000.0 + 3600, st=st, busy=set(),
+        monitor=lambda p: "idle", pending=lambda p: False,
+        queue_counts=lambda c: (0, 3), alert_fn=lambda t, m: alerts.append((t, m)),
+    )
+    assert fired2 == []
+    # Claiming a task resets cooldown; next empty-queue check can alert again
+    sw.check_empty_queue_alerts(
+        cfg, res, state, 1000.0 + 3700, st=st, busy={"0.0"},
+        monitor=lambda p: "working", pending=lambda p: False,
+        queue_counts=lambda c: (0, 2), alert_fn=lambda t, m: alerts.append((t, m)),
+    )
+    fired3 = sw.check_empty_queue_alerts(
+        cfg, res, state, 1000.0 + 3800, st=st, busy=set(),
+        monitor=lambda p: "idle", pending=lambda p: False,
+        queue_counts=lambda c: (0, 2), alert_fn=lambda t, m: alerts.append((t, m)),
+    )
+    assert len(fired3) == 1
+
+
+def test_dynamic_babysit_ranks_surplus_honors_categories_and_clears(tmp_path):
+    import dynamic_babysit as db
+    cfg = _cfg(tmp_path, [
+        ("0.0", "claude", "claude"),
+        ("0.1", "codex", "codex"),
+        ("0.6", "codex", "codex"),
+        ("0.8", "agy", "agy --model gemini-4"),
+    ], extra=(
+        "dynamic_babysit:\n"
+        "  enabled: true\n"
+        "  interval_secs: 7200\n"
+        "  categories: [light]\n"
+        "  fallback_pane: '0.8'\n"
+        "  clear_before: true\n"
+        "  gate_cmd: quota-gate\n"
+        "  prompt: 'scout for work'\n"
+    ))
+    cfg.panes[0].tasks_enabled, cfg.panes[0].categories = True, ("light",)
+    cfg.panes[1].tasks_enabled, cfg.panes[1].categories = True, ("light",)
+    cfg.panes[2].tasks_enabled, cfg.panes[2].categories = False, ("light",)  # interactive: must be excluded
+    cfg.panes[3].tasks_enabled, cfg.panes[3].categories = True, ("light",)
+
+    codex_ov = qs.Surplus(provider="codex", family="codex", state="RISK", weekly_left=80,
+                          ceiling_now=60, ceiling_lead=40, k=12.5, k_source="t", window_h=5,
+                          hours_to_reset=12, deadline_ts=0, weekly_reset_ts=int(ts("2026-12-26T00:00+00:00")),
+                          notes=["reset override Sat 00:00"])
+    claude_ok = qs.Surplus(provider="claude", family="claude", state="OK", weekly_left=50,
+                           ceiling_now=100, ceiling_lead=80, k=12.5, k_source="t", window_h=5,
+                           hours_to_reset=50, deadline_ts=0, weekly_reset_ts=int(ts("2026-12-26T00:00+00:00")))
+    sent = []
+    state = {}
+    acts = db.tick(
+        cfg, state, 10000.0,
+        compute=lambda provs: [claude_ok, codex_ov],
+        busy_panes=set(), monitor=lambda p: "idle", pending=lambda p: False,
+        send=lambda p, m: sent.append((p, m)),
+        gate_fn=lambda a: a == "codex",
+    )
+    assert acts == [{"job": "job-0", "pane": "0.1", "reason": "surplus"}]
+    assert sent == [("0.1", "/clear"), ("0.1", "scout for work")]
+    # Within interval -> no-op
+    assert db.tick(cfg, state, 11000.0, compute=lambda provs: [claude_ok, codex_ov],
+                   busy_panes=set(), monitor=lambda p: "idle", pending=lambda p: False,
+                   send=lambda p, m: sent.append((p, m)), gate_fn=lambda a: True) == []
+    # When all gated -> falls back to fallback_pane 0.8
+    acts2 = db.tick(
+        cfg, state, 20000.0,
+        compute=lambda provs: [claude_ok, codex_ov],
+        busy_panes=set(), monitor=lambda p: "idle", pending=lambda p: False,
+        send=lambda p, m: sent.append((p, m)),
+        gate_fn=lambda a: False,
+    )
+    assert acts2 == [{"job": "job-0", "pane": "0.8", "reason": "fallback"}]
