@@ -121,7 +121,7 @@ def _parse_banked_resets(val) -> tuple[int, ...]:
     out: list[int] = []
     for item in val:
         raw = item.get("expires_at") if isinstance(item, dict) else item
-        if raw is None or raw == "":
+        if raw is None or raw == "" or raw == 0:
             out.append(0)
         else:
             ts = parse_reset_before(raw)
