@@ -124,7 +124,7 @@ def pick_pane(cfg, job: dict, results: list[qs.Surplus], now: float, *,
             continue
         agent = QUOTA_AGENT_MAP.get(p.agent or "", p.agent or "")
         s = _pane_surplus(results, agent, p.command)
-        if s is not None and s.short_pct is not None and s.short_pct <= 0 and (not s.short_reset_ts or s.short_reset_ts > now):
+        if s is not None and s.short_window_exhausted(now):
             continue
         candidates.append((_rank_key(s), p.pane, agent))
     candidates.sort(key=lambda x: x[0], reverse=True)

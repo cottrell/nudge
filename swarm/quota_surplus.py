@@ -176,6 +176,9 @@ class Surplus:
     def display_name(self) -> str:
         return self.provider if self.family == self.provider else f"{self.provider}/{self.family}"
 
+    def short_window_exhausted(self, now: float) -> bool:
+        return self.short_pct is not None and self.short_pct <= 0 and (not self.short_reset_ts or self.short_reset_ts > now)
+
     def to_dict(self) -> dict:
         d = asdict(self)
         for key in ("ceiling_now", "ceiling_lead", "k", "weekly_left", "hours_to_reset"):

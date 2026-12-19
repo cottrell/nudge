@@ -61,7 +61,7 @@ def at_risk(results: list[qs.Surplus], agent: str, command: str, now: float,
     for s in results:
         if s.provider != agent or s.state not in ("RISK", "LOST"):
             continue
-        if s.short_pct is not None and s.short_pct <= 0 and (not s.short_reset_ts or s.short_reset_ts > now):
+        if s.short_window_exhausted(now):
             continue  # short window exhausted: the pane cannot work until it resets
         if s.ceiling_now is not None and s.ceiling_now < min_burnable:
             continue  # nothing worth waking for
