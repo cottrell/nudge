@@ -120,10 +120,13 @@ def _parse_banked_resets(val) -> tuple[int, ...]:
         return ()
     out: list[int] = []
     for item in val:
-        if isinstance(item, dict):
-            out.append(parse_reset_before(item.get("expires_at")))
+        raw = item.get("expires_at") if isinstance(item, dict) else item
+        if raw is None or raw == "":
+            out.append(0)
         else:
-            out.append(parse_reset_before(item))
+            ts = parse_reset_before(raw)
+            if ts > 0:
+                out.append(ts)
     return tuple(out)
 
 

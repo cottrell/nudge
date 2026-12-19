@@ -505,6 +505,9 @@ def test_banked_resets_forces_risk_immediately_and_auto_expires(tmp_path, monkey
             {"label": "5h", "pct": 100, "reset_ts": int(now + 5 * 3600)}]
     (s3,) = qs.surplus_for("codex", lim3, [], knobs, now=now)
     assert s3.state == "OK"
+    # Malformed expires_at is ignored rather than treated as never-expiring (0)
+    assert qs._parse_banked_resets([{"expires_at": "not-a-date"}]) == ()
+    assert qs._parse_banked_resets([{"expires_at": ""}]) == (0,)
 
 
 def test_dynamic_babysit_skips_exhausted_short_window_and_avoids_pane_collision(tmp_path):
