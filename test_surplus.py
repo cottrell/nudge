@@ -78,8 +78,10 @@ def test_agy_pairs_by_family():
     assert res["gemini"].state == "LOST" and res["claude_gpt"].state == "UNKNOWN"
 
 
-def _cfg(tmp_path, panes, extra=""):
+def _cfg(tmp_path, panes, extra="", surplus_enabled=True):
     p = tmp_path / "c.yaml"
+    if surplus_enabled and "surplus:" not in extra:
+        extra = "surplus:\n  enabled: true\n" + extra
     p.write_text("session_name: t\n" + extra)
     return SimpleNamespace(path=p, session_name="t", panes=[
         SimpleNamespace(pane=pn, agent=a, command=c, monitor=True, comms=True) for pn, a, c in panes])
@@ -585,3 +587,18 @@ def test_short_window_exhausted_branches():
     assert qs.Surplus(**base, short_pct=0, short_reset_ts=int(now + 60)).short_window_exhausted(now)
     assert not qs.Surplus(**base, short_pct=0, short_reset_ts=int(now)).short_window_exhausted(now)
     assert not qs.Surplus(**base, short_pct=0, short_reset_ts=int(now - 1)).short_window_exhausted(now)
+
+
+def test_surplus_default_disabled_and_config_local_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("AISWARM_USER_CONFIG", str(tmp_path / "no-user.yaml"))
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
+    cfg = _cfg(tmp_path, [("0.0", "claude", "claude")], surplus_enabled=False)
+    kw = dict(compute=lambda provs: [_risk()], monitor=lambda p: "idle",
+              pending=lambda p: False, send=lambda p, m: None, ping=lambda s: None)
+    # Off by default
+    assert sw.settings(cfg)["enabled"] is False
+    assert sw.tick(cfg, {}, 1000.0, **kw) == []
+    # Gitignored sibling config.local.yaml opts in per-repo/per-host
+    (tmp_path / "config.local.yaml").write_text("surplus:\n  enabled: true\n")
+    assert sw.settings(cfg)["enabled"] is True
+    assert [a["pane"] for a in sw.tick(cfg, {}, 1000.0, **kw)] == ["0.0"]

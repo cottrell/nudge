@@ -337,6 +337,7 @@ def init(
 
     if not agents_only:
         write_gitignore_entry(root_path / ".gitignore", ".aiswarm/session-ids.json", dry_run=dry_run)
+        write_gitignore_entry(root_path / ".gitignore", ".aiswarm/config.local.yaml", dry_run=dry_run)
         print()
         print("Next (config is discovered from .aiswarm/config.yaml):")
         print("  aiswarm start -D")

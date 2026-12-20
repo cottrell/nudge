@@ -22,7 +22,7 @@ except ImportError:
     from common import (QUOTA_AGENT_MAP, agy_family, get_pending_any, get_pending_broadcasts, get_pending_events,
                         log_send, query_monitor_state)
 
-DEFAULTS = {"enabled": True, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
+DEFAULTS = {"enabled": False, "poll_secs": 600, "cooldown_secs": 1800, "lead_h": 5.0,
             "util": 0.75, "ping": True, "alert_command": None, "ttl": 1800, "min_burnable": 2.0,
             "empty_queue_alert_cooldown_secs": 43200}
 FILLER = [

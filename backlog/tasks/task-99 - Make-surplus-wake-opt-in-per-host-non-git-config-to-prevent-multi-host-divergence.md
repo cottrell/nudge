@@ -3,9 +3,14 @@ id: TASK-99
 title: >-
   Make surplus-wake opt-in per host (non-git config) to prevent multi-host
   divergence
-status: To Do
-assignee: []
+status: Done
+assignee:
+  - antigravity
 created_date: '2026-12-20T00:43:38Z'
+updated_date: '2026-12-20T01:10:01Z'
+field_updated_at:
+  status: '2026-12-20T01:10:01.189Z'
+  assignee: '2026-12-20T01:09:17.499Z'
 labels: []
 dependencies: []
 ---

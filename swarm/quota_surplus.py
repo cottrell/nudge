@@ -85,11 +85,16 @@ def load_surplus_config(repo_cfg_path: Path | str | None = None) -> dict:
         return out
     paths: list[Path] = [_user_config_path()]
     if repo_cfg_path is not None:
-        paths.append(Path(repo_cfg_path))
+        rp = Path(repo_cfg_path)
+        paths.append(rp)
+        paths.append(rp.parent / "config.local.yaml")
     else:
         cwd_cfg = Path.cwd() / ".aiswarm" / "config.yaml"
         if cwd_cfg.exists():
             paths.append(cwd_cfg)
+        cwd_local = Path.cwd() / ".aiswarm" / "config.local.yaml"
+        if cwd_local.exists():
+            paths.append(cwd_local)
     for p in paths:
         if not p.exists():
             continue

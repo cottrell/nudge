@@ -49,8 +49,8 @@ Caveat: providers sometimes reset earlier than displayed (seen after hitting a l
 Probes run in a thread so the pane loop never blocks. Optional alert hook: set `surplus.alert_command` in `~/.config/aiswarm/config.yaml` (user-wide, overridden by repo `.aiswarm/config.yaml`) or `$AISWARM_ALERT_CMD` (e.g. `notify-send {title} {message}` or a custom script; `AISWARM_ALERT_TITLE` and `AISWARM_ALERT_MESSAGE` are also passed in env). Unset by default (no-op). Fires at most once per provider/family per weekly cycle (RISK and LOST are one episode), deduped across swarms by files in `~/.local/share/aiswarm/surplus/`.
 
 ```yaml
-surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.yaml then repo config)
-  enabled: true
+surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.yaml -> .aiswarm/config.yaml -> .aiswarm/config.local.yaml)
+  enabled: false    # opt-in per repo/host via gitignored .aiswarm/config.local.yaml (avoids multi-host collisions on main)
   poll_secs: 600
   cooldown_secs: 1800
   lead_h: 5
@@ -69,7 +69,7 @@ surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.y
       early_reset_buffer_h: 24
 ```
 
-`aiswarm quota surplus` (and `aiswarm quota` / `aiswarm-quota status`) automatically loads `surplus` from `~/.config/aiswarm/config.yaml` (respects `$XDG_CONFIG_HOME` / `$AISWARM_USER_CONFIG`) merged with `.aiswarm/config.yaml` (deep-merging `providers`).
+`aiswarm quota surplus` (and `aiswarm quota` / `aiswarm-quota status`) automatically loads `surplus` from `~/.config/aiswarm/config.yaml` (respects `$XDG_CONFIG_HOME` / `$AISWARM_USER_CONFIG`) merged with `.aiswarm/config.yaml` and gitignored `.aiswarm/config.local.yaml` (deep-merging `providers`).
 
 - **`early_reset_buffer_h`**: subtracts N hours from the provider's advertised weekly reset (useful when a provider routinely resets earlier than its UI timestamp). If the buffer pushes the effective reset past `now` while the advertised reset is still in the future, `ceiling_now` is `0` (`LOST`, not `UNKNOWN`).
 - **`banked_resets`**: records one-time manual resets you hold (e.g. Codex `/usage` → `2. Redeem Reset`; do not automate navigating that menu to avoid accidental redemption). `expires_at` accepts UTC ISO-8601, epoch seconds, or omit/0 for no expiry. Because redeeming a Full Reset starts a new rolling 7-day clock, waiting until the expiry date pushes your *next* normal weekly reset back day-for-day. Any unexpired entry in `banked_resets` therefore immediately marks the provider `RISK` (`burn ASAP to redeem`) while `weekly_left > 0`, tripping external gates (exit `3`) and `dynamic_babysit` priority so you can burn down to ~0% and redeem early. Remove the entry once redeemed; if forgotten, it auto-expires after `expires_at`.
