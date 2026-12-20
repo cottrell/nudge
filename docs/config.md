@@ -10,6 +10,7 @@ YAML shape and what `start` actually launches. The short path is in the [README]
 - `comms.enabled` (defaults to `monitor`) is served by the session worker, which consumes each pane's durable log and delivers on idle
 - optional top-level `tasks:` configures a task-dispatch group in that same session worker (v1 source: backlog)
 - optional top-level `surplus:` tunes quota-rot wake-up in the same worker. On by default: idle panes of a provider whose weekly quota is RISK/LOST get filler work. `surplus: {enabled: false}` turns it off. See [quota](quota.md#surplus-mode-weekly-quota-rot-task-95)
+- optional top-level `dynamic_babysit:` schedules periodic jobs on whichever idle eligible pane currently has the highest quota surplus. See [quota](quota.md#dynamic-babysit-target-selection-task-98)
 
 ## Start and workers
 
