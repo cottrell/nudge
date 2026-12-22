@@ -2,7 +2,7 @@
 
 Runs from session_worker. Idle agents cannot wake themselves, so this lives in nudge.
 Config (optional, top-level YAML):
-  surplus: {enabled: true, poll_secs: 600, cooldown_secs: 1800, lead_h: 5, util: 0.75, ping: true}
+  surplus: {enabled: true, poll_secs: 600, cooldown_secs: 1800, lead_h: 5, util: 0.75, ping: true, filler: [..]}
 """
 from __future__ import annotations
 
@@ -87,15 +87,34 @@ def filler_tasks(cfg) -> list[str]:
         return []
 
 
-def build_prompt(s: qs.Surplus, task: str | None, seq: int) -> str:
+def filler_items(st: dict) -> list[str]:
+    """`surplus.filler` replaces the built-in list; anything but a list with text in it falls back."""
+    raw = st.get("filler")
+    items = [x.strip() for x in raw if isinstance(x, str) and x.strip()] if isinstance(raw, list) else []
+    return items or FILLER
+
+
+def next_filler(state: dict, pane: str, items: list[str]) -> str:
+    """Round-robin that never repeats a pane's last item: with as many panes as items, plain
+    rotation hands every pane the same job forever."""
+    last = state.setdefault("last_filler", {})
+    seq = state.get("seq", 0)
+    if len(items) > 1 and items[seq % len(items)] == last.get(pane):
+        seq += 1
+    state["seq"] = seq + 1
+    last[pane] = items[seq % len(items)]
+    return last[pane]
+
+
+def build_prompt(s: qs.Surplus, task: str | None, filler: str) -> str:
     when = time.strftime("%a %H:%M", time.localtime(s.weekly_reset_ts))
     head = (f"[quota surplus] {s.display_name} weekly quota is {s.state}: {s.weekly_left:.0f}% left, resets {when}, "
             f"only ~{(s.ceiling_now or 0):.0f}% still burnable. Unused quota is wasted; spend it on useful work now.")
     if task:
         body = (f"Take filler backlog task {task}. First set yourself as assignee + In Progress via the backlog CLI; "
-                "if someone already holds it, do a fixed filler item instead.")
+                "if someone already holds it, do this instead: " + filler.rstrip(".") + ".")
     else:
-        body = f"No filler tasks queued. Do this: {FILLER[seq % len(FILLER)]}."
+        body = f"No filler tasks queued. Do this: {filler.rstrip('.')}."
     tail = ("Keep changes small and safe, run tests, commit your own files. "
             "Before going idle run `aiswarm quota surplus` again.")
     return f"{head}\n{body}\n{tail}"
@@ -237,6 +256,7 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
     # busy_panes: set, or callable re-read right before each send (dispatcher runs concurrently).
     busy = busy_panes if callable(busy_panes) else (lambda: busy_panes or set())
     min_burn = float(st["min_burnable"])
+    items = filler_items(st)
     # Slow lookup first, so the idle/pending/assignment checks sit right before the send.
     tasks = filler_tasks(cfg) if any(at_risk(results, a, c, now, min_burn) for a, c in agents.values()) else []
     actions = []
@@ -256,9 +276,7 @@ def tick(cfg, state: dict, now: float | None = None, *, compute=None, busy_panes
             continue
         if pending(pane) or monitor(pane) != "idle" or pane in busy():
             continue
-        seq = state.get("seq", 0)
-        state["seq"] = seq + 1
-        msg = build_prompt(s, tasks.pop(0) if tasks else None, seq)
+        msg = build_prompt(s, tasks.pop(0) if tasks else None, next_filler(state, pane, items))
         send(pane, msg)
         last[pane] = now
         actions.append({"pane": pane, "provider": s.provider, "family": s.family, "state": s.state})

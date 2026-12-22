@@ -110,6 +110,35 @@ def test_tick_wakes_idle_once_and_pings_once(tmp_path, monkeypatch):
     assert [a["pane"] for a in sw.tick(cfg, state, 1000.0 + 1801, **kw)] == ["0.0"]
 
 
+def test_filler_rotates_per_pane_when_panes_equal_items(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
+    n = len(sw.FILLER)
+    cfg = _cfg(tmp_path, [(f"0.{i}", "claude", "claude") for i in range(n)])
+    got = {f"0.{i}": [] for i in range(n)}
+    kw = dict(compute=lambda provs: [_risk()], monitor=lambda p: "idle", pending=lambda p: False,
+              send=lambda p, m: got[p].append(next(f for f in sw.FILLER if f in m)), ping=lambda s: None)
+    state = {}
+    for rnd in range(n):
+        sw.tick(cfg, state, 1000.0 + 2000 * rnd, **kw)
+        assert len({v[-1] for v in got.values()}) == n
+    assert all(set(v) == set(sw.FILLER) for v in got.values())
+
+
+def test_filler_from_config(tmp_path, monkeypatch):
+    monkeypatch.setattr(sw, "filler_tasks", lambda cfg: [])
+    cfg = _cfg(tmp_path, [("0.0", "claude", "claude")], "surplus:\n  enabled: true\n  filler: ['hunt bugs.', 'add tests']\n")
+    sent = []
+    kw = dict(compute=lambda provs: [_risk()], monitor=lambda p: "idle", pending=lambda p: False,
+              send=lambda p, m: sent.append(m), ping=lambda s: None)
+    state = {}
+    for t in (1000.0, 3000.0, 5000.0):
+        sw.tick(cfg, state, t, **kw)
+    assert ["hunt bugs." in m for m in sent] == [True, False, True]
+    assert "add tests." in sent[1] and "bugs.." not in sent[0]
+    for bad in (None, [], "text", [1, " "]):
+        assert sw.filler_items({"filler": bad}) == sw.FILLER
+
+
 def test_tick_agy_family_and_disabled(tmp_path, monkeypatch):
     monkeypatch.setattr(sw, "filler_tasks", lambda cfg: ["TASK-1 - x"])
     cfg = _cfg(tmp_path, [("0.0", "antigravity", "agy --model gemini-4"),

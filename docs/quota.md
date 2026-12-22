@@ -44,7 +44,7 @@ Caveat: providers sometimes reset earlier than displayed (seen after hitting a l
 
 ## Wake-up
 
-`session_worker.py` calls `swarm/surplus_wake.py` every `poll_secs`. For each pane whose provider (agy: model family) is RISK/LOST, and that is monitor-idle, has no pending log message, and holds no tasks assignment, it sends one surplus prompt per `cooldown_secs`. Panes whose short window is at 0% are not woken (they cannot work until it resets). Filler lookup runs first; idle, pending and tasks-assignment checks are re-read right before each send. Each woken pane gets a different unassigned To Do `filler` task that passes the dispatcher's `after:` and dependency gates (it must self-assign first), else one item from a fixed list (tests, review recent commits, doc drift, dead code, graphify). Runs even when babysit and tasks are off.
+`session_worker.py` calls `swarm/surplus_wake.py` every `poll_secs`. For each pane whose provider (agy: model family) is RISK/LOST, and that is monitor-idle, has no pending log message, and holds no tasks assignment, it sends one surplus prompt per `cooldown_secs`. Panes whose short window is at 0% are not woken (they cannot work until it resets). Filler lookup runs first; idle, pending and tasks-assignment checks are re-read right before each send. Each woken pane gets a different unassigned To Do `filler` task that passes the dispatcher's `after:` and dependency gates (it must self-assign first), else one item from `surplus.filler` (default: tests, review recent commits, doc drift, dead code, graphify). Items rotate, and a pane never gets the same one twice in a row. Runs even when babysit and tasks are off.
 
 Probes run in a thread so the pane loop never blocks. Optional alert hook: set `surplus.alert_command` in `~/.config/aiswarm/config.yaml` (user-wide, overridden by repo `.aiswarm/config.yaml`) or `$AISWARM_ALERT_CMD` (e.g. `notify-send {title} {message}` or a custom script; `AISWARM_ALERT_TITLE` and `AISWARM_ALERT_MESSAGE` are also passed in env). Unset by default (no-op). Fires at most once per provider/family per weekly cycle (RISK and LOST are one episode), deduped across swarms by files in `~/.local/share/aiswarm/surplus/`.
 
@@ -59,6 +59,7 @@ surplus:            # top-level, all optional (merges ~/.config/aiswarm/config.y
   alert_command: null  # e.g. "notify-send {title} {message}" (string or argv list)
   empty_queue_alert_cooldown_secs: 43200  # 12h per provider/family; resets on task claim
   ttl: 1800            # quota cache TTL for probes
+  filler: ["..."]      # replaces the built-in idle-work list; read on every wake, no restart needed
   min_burnable: 2      # no wake when fewer weekly pts than this are still burnable
   providers:           # optional per-provider (or provider/family) reset overrides
     codex:
