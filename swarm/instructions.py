@@ -161,10 +161,17 @@ aiswarm tasks stop
   while it is assigned. Start it explicitly with `aiswarm tasks start` or `aiswarm tasks once`;
   `aiswarm start` alone does not start dispatching. `aiswarm tasks start --for 1h` (also `30m`,
   `90s`, or seconds) auto-stops the group; `tasks stop` or a later untimed start clears the timer.
-- **Claim pool:** with `unassigned_only` (default), only unassigned tasks are claimed. If `require_label` is set (e.g. `require_label: "auto"`), only tasks with that tag/label are claimed. Assignees in
+- **Claim pool:** with `unassigned_only` (default), only unassigned tasks are claimed. When filing
+  tasks for the dispatcher, leave them **unassigned** — never set a model name as assignee (e.g.
+  `-a grok`, `-a claude`); model names are not routing keys and strand the task out of the claim
+  pool. Swarm owners are `aiswarm:<session>:<pane>` only. If `require_label` is set (e.g.
+  `require_label: "auto"`), only tasks with that tag/label are claimed. Assignees in
   `tasks.skip_assignees` (default `human`) are **not** claimed/reclaimed — leave for people.
-  Empty `skip_assignees: []` disables that skip. Swarm owners are `aiswarm:<session>:<pane>` only;
-  never use model names as assignees.
+  Empty `skip_assignees: []` disables that skip.
+- **Category routing (`cat:`):** `cat:<name>` labels are **strict routing filters**, not topic tags.
+  A pane must have **every** `cat:` label on a task to claim it. Only use `cat:` for categories
+  configured on panes in `.aiswarm/config.yaml` (e.g. `cat:grok`, `cat:heavy`); use plain labels
+  (`data-quality`, `ui`) for topics. An unknown `cat:` label matches no pane and strands the task.
 - **Stuck / Quota Tasks:** If an agent pane crashes, quotas out, or deadlocks, `tasksctl` continues
   chasing the assigned task until healthchecks exhaust. To release a stuck task back to the free pool,
   manually unassign it: `backlog task edit TASK-NN -a "" -s "To Do"`. Or park it for a human:
