@@ -142,12 +142,12 @@ def shell_alias(agent: str, weight: str = "heavy") -> str:
 
 FLAVOUR_SPECS: dict[str, list[tuple[str, str]]] = {
     "1x1": [("codex", "heavy")],
-    "2x2": [("codex", "heavy"), ("codex", "light"), ("claude", "heavy"), ("claude", "light")],
+    "2x2": [("codex", "heavy"), ("codex", "light"), ("claude", "heavy"), ("claude", "medium")],
     "3x2": [
         ("codex", "heavy"),
         ("codex", "light"),
         ("claude", "heavy"),
-        ("claude", "light"),
+        ("claude", "medium"),
         ("antigravity", "light"),
         ("grok", "heavy"),
     ],
@@ -156,21 +156,27 @@ FLAVOUR_SPECS: dict[str, list[tuple[str, str]]] = {
         ("codex", "medium"),
         ("codex", "light"),
         ("claude", "heavy"),
-        ("claude", "light"),
+        ("claude", "medium"),
         ("grok", "heavy"),
         ("antigravity", "light"),
         ("antigravity", "light"),
         ("antigravity", "light"),
     ],
     "4x2": [
-        (agent, weight)
-        for agent in ("codex", "claude", "antigravity", "grok")
-        for weight in ("heavy", "light")
+        ("codex", "heavy"),
+        ("codex", "light"),
+        ("claude", "heavy"),
+        ("claude", "medium"),
+        ("antigravity", "heavy"),
+        ("antigravity", "light"),
+        ("grok", "heavy"),
+        ("grok", "light"),
     ],
     "babysit": [
-        (agent, weight)
-        for agent in ("codex", "claude")
-        for weight in ("heavy", "light")
+        ("codex", "heavy"),
+        ("codex", "light"),
+        ("claude", "heavy"),
+        ("claude", "medium"),
     ],
     "free": [
         ("aider", w)

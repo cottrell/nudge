@@ -46,16 +46,16 @@ windows:
             long_prompt_file: prompts/worker_long.md
             short_prompt_file: prompts/worker_short.txt
 
-      - shell_command: "claude:light"
+      - shell_command: "claude:medium"
         nudge:
-          title: claude light
+          title: claude medium
           agent: claude
           monitor: true
           tasks:
             # no enabled: false = allowed to take tasks when dispatcher runs
           babysit:
             enabled: false
-            interval_secs: 1800
-            clear_every: 6
+            interval_secs: 3600
+            clear_every: 3
             long_prompt_file: prompts/worker_long.md
             short_prompt_file: prompts/worker_short.txt

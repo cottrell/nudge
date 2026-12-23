@@ -93,6 +93,9 @@ def test_swarm_init_default_3x2_layout():
     text = swarm_init.config_text("demo", flavour="3x2")
     assert text.count("agent: codex") == 2
     assert text.count("agent: claude") == 2
+    assert 'shell_command: "claude:heavy"' in text
+    assert 'shell_command: "claude:medium"' in text
+    assert 'shell_command: "claude:light"' not in text
     assert 'agent: antigravity' in text
     assert 'shell_command: "antigravity:light"' in text
     assert 'agent: grok' in text
@@ -116,7 +119,8 @@ def test_swarm_init_3x3_layout():
     assert "title: codex medium" in text
     assert "title: codex light" in text
     assert "title: claude heavy" in text
-    assert "title: claude light" in text
+    assert "title: claude medium" in text
+    assert 'shell_command: "claude:medium"' in text
     assert 'shell_command: "codex:heavy"' in text
     assert 'shell_command: "codex:medium"' in text
     assert 'shell_command: "codex:light"' in text
