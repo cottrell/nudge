@@ -1200,7 +1200,7 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"Warning: recipient pane '{target}' is not present in the config", file=sys.stderr)
 
             sender_name = getattr(args, "sender", None) or _infer_sender(session_name if not swarm_name else None)
-            if sender_name == f"{session_name}:{target}" and not not_before:
+            if sender_name == f"{session_name}:{target}" and not not_before and msg.strip() != "/clear":
                 print(
                     f"error: refusing immediate self-send to {session_name}:{target} "
                     "(use --at to schedule a self-reminder, or run the command directly)",

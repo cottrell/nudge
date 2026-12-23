@@ -3653,17 +3653,20 @@ windows:
     assert "refusing immediate self-send" in capsys.readouterr().err
     assert not sent
 
-    # Scheduled self-send (--at) is still allowed
+    # Scheduled self-send (--at) and self /clear are still allowed
     rc = cli.main(["send", "-c", str(cfg_path), "--at", "+5m", "0.0", "check later"])
     assert rc == 0
     assert len(sent) == 1
+    rc = cli.main(["send", "-c", str(cfg_path), "0.0", "/clear"])
+    assert rc == 0
+    assert len(sent) == 2
     capsys.readouterr()
 
     # Sending `aiswarm healthcheck pong ...` as a message is refused even to another pane
     rc = cli.main(["send", "-c", str(cfg_path), "0.1", "aiswarm healthcheck pong 0.0 Z68itxAVNPXDGiW-"])
     assert rc == 1
     assert "refusing to send 'aiswarm healthcheck pong'" in capsys.readouterr().err
-    assert len(sent) == 1
+    assert len(sent) == 2
 
 
 def test_send_healthcheck_warns_against_aiswarm_send(tmp_path: Path, monkeypatch):
@@ -3696,11 +3699,13 @@ def test_drain_comms_drops_duplicate_loop_messages(tmp_path: Path, monkeypatch, 
     sess = f"loop_test_{tmp_path.name}"
     delivered = []
     monkeypatch.setattr(pane_worker, "_send_message", lambda target, msg, simulate=False: delivered.append(msg))
-    for _ in range(4):
+    for _ in range(5):
         common.log_send(sess, "0.0", "ping-pong-loop", sender="other_swarm:0.1")
     pane_worker._drain_comms(sess, f"{sess}:0.0", "0.0")
-    assert len(delivered) == 2
+    assert len(delivered) == 3
     assert "loop-dropped duplicate msg" in capsys.readouterr().err
+    dropped = [e for e in common.get_events(sess, "0.0") if e[4] == "loop-dropped"]
+    assert len(dropped) == 2
 
 
 def test_pane_respawn_argv_splits_shell_command():

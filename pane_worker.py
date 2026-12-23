@@ -124,13 +124,15 @@ def _format_delivered_message(payload: str, sender: str | None) -> str:
     return f"aiswarm-send: from {s}: {payload}"
 
 
-_LOOP_EXEMPT_SENDERS = frozenset({"", "babysitter", "tasks", "tasks-dispatch", "cli clear"})
+_LOOP_EXEMPT_SENDERS = frozenset({
+    "", "babysitter", "dynamic-babysit", "surplus-wake", "tasks", "tasks-dispatch", "cli clear",
+})
 _recent_deliveries: dict[tuple[str, str, str, str], list[float]] = {}
 
 
 def _is_duplicate_loop(session: str, pane: str, sender: str | None, payload: str,
-                       *, now: float | None = None, window_secs: float = 300.0,
-                       max_count: int = 2) -> bool:
+                       *, now: float | None = None, window_secs: float = 120.0,
+                       max_count: int = 3) -> bool:
     """Return True if the same (sender, payload) was already delivered >= max_count times in window_secs."""
     s = (sender or "").strip()
     if s in _LOOP_EXEMPT_SENDERS or payload.strip() == "/clear":
@@ -153,7 +155,7 @@ def _drain_comms(session: str, target: str, pane: str, simulate: bool = False,
     try:
         from common import (advance_broadcast_cursor, advance_cursor, claim_any,
                             claim_delivery,
-                            get_pending_broadcasts, get_pending_events, log_ack)
+                            get_pending_broadcasts, get_pending_events, log_ack, log_send)
         if spec is None:
             stem = f"babysit-{pane.replace('.', '-')}"
             spec_path = Path("/tmp/nudge-swarm") / session / f"{stem}.json"
@@ -178,6 +180,10 @@ def _drain_comms(session: str, target: str, pane: str, simulate: bool = False,
                 msg_err = f"WARNING: loop-dropped duplicate msg id={eid} for {session}:{pane} from {sender}: {payload[:80]}"
                 print(msg_err, file=sys.stderr, flush=True)
                 _log_nudge(session, target, "loop_dropped", f"from={sender} {payload}")
+                log_send(
+                    session, f"{pane}:ack", "", sender="consumer", etype="loop-dropped",
+                    meta={"acked_event_id": eid, "acked_recipient": pane, "pane": pane, "target": target, "delivery": "loop-dropped"},
+                )
                 advance_cursor(session, pane, eid)
                 continue
             before = _capture_pane_tail(target) if (is_clear and not simulate) else ""
