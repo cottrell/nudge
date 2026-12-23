@@ -721,7 +721,7 @@ def send_healthcheck(
 ) -> dict:
     nonce = secrets.token_urlsafe(12)
     payload = (
-        f"HEALTHCHECK for assigned task {task_id}. If you can read this, reply now with:\n"
+        f"HEALTHCHECK for assigned task {task_id}. If you can read this, run this shell command now (do NOT use `aiswarm send`):\n"
         f"aiswarm healthcheck pong {pane} {nonce}\n"
         "This is a one-off stall check, not a continuous heartbeat."
     )

@@ -1200,6 +1200,20 @@ def main(argv: list[str] | None = None) -> int:
                     print(f"Warning: recipient pane '{target}' is not present in the config", file=sys.stderr)
 
             sender_name = getattr(args, "sender", None) or _infer_sender(session_name if not swarm_name else None)
+            if sender_name == f"{session_name}:{target}" and not not_before:
+                print(
+                    f"error: refusing immediate self-send to {session_name}:{target} "
+                    "(use --at to schedule a self-reminder, or run the command directly)",
+                    file=sys.stderr,
+                )
+                return 1
+            if re.match(r"^\s*aiswarm\s+healthcheck\s+pong\b", msg):
+                print(
+                    "error: refusing to send 'aiswarm healthcheck pong' as a message; "
+                    "run it directly as a shell command instead",
+                    file=sys.stderr,
+                )
+                return 1
             at_info = f" at={not_before}" if not_before else ""
             if args.dry_run:
                 print(f"would log-send session={session_name} target={target} sender={sender_name}{at_info} msg={msg}")

@@ -3627,6 +3627,67 @@ windows:
     assert tasksctl.healthcheck_ponged(cfg, "0.0", nonce) is True
 
 
+def test_send_refuses_immediate_self_send_and_healthcheck_pong(tmp_path: Path, monkeypatch, capsys):
+    cfg_path = write_config(tmp_path, """
+session_name: demo
+windows:
+  - window_name: grid
+    panes:
+      - shell_command: codex
+        nudge:
+          agent: codex
+          monitor: true
+      - shell_command: claude
+        nudge:
+          agent: claude
+          monitor: true
+""")
+    import cli, common
+    sent = []
+    monkeypatch.setattr(cli, "_infer_sender", lambda *_: "demo:0.0")
+    monkeypatch.setattr(common, "log_send", lambda *a, **kw: (sent.append((a, kw)), 1)[1])
+
+    # Immediate self-send is refused
+    rc = cli.main(["send", "-c", str(cfg_path), "0.0", "hello myself"])
+    assert rc == 1
+    assert "refusing immediate self-send" in capsys.readouterr().err
+    assert not sent
+
+    # Scheduled self-send (--at) is still allowed
+    rc = cli.main(["send", "-c", str(cfg_path), "--at", "+5m", "0.0", "check later"])
+    assert rc == 0
+    assert len(sent) == 1
+    capsys.readouterr()
+
+    # Sending `aiswarm healthcheck pong ...` as a message is refused even to another pane
+    rc = cli.main(["send", "-c", str(cfg_path), "0.1", "aiswarm healthcheck pong 0.0 Z68itxAVNPXDGiW-"])
+    assert rc == 1
+    assert "refusing to send 'aiswarm healthcheck pong'" in capsys.readouterr().err
+    assert len(sent) == 1
+
+
+def test_send_healthcheck_warns_against_aiswarm_send(tmp_path: Path, monkeypatch):
+    bdir = _write_backlog_project(tmp_path)
+    cfg = load_config(write_config(tmp_path, f"""
+session_name: demo
+tasks:
+  backlog_dir: "{bdir}"
+windows:
+  - window_name: grid
+    panes:
+      - shell_command: codex
+        nudge:
+          agent: codex
+          monitor: true
+"""))
+    captured = []
+    monkeypatch.setattr(tasksctl, "log_send", lambda *a, **kw: (captured.append(a[2]), 42)[1])
+    tasksctl.send_healthcheck(cfg, "0.0", "TASK-1", dry_run=False)
+    assert len(captured) == 1
+    assert "do NOT use `aiswarm send`" in captured[0]
+    assert "run this shell command" in captured[0]
+
+
 def test_pane_respawn_argv_splits_shell_command():
     assert tasksctl.pane_respawn_argv("claude --safe") == ["claude", "--safe"]
     assert tasksctl.pane_respawn_argv("agy --dangerously-skip-permissions") == [
