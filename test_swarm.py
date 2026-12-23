@@ -3688,6 +3688,21 @@ windows:
     assert "run this shell command" in captured[0]
 
 
+def test_drain_comms_drops_duplicate_loop_messages(tmp_path: Path, monkeypatch, capsys):
+    import common
+    import pane_worker
+
+    pane_worker._recent_deliveries.clear()
+    sess = f"loop_test_{tmp_path.name}"
+    delivered = []
+    monkeypatch.setattr(pane_worker, "_send_message", lambda target, msg, simulate=False: delivered.append(msg))
+    for _ in range(4):
+        common.log_send(sess, "0.0", "ping-pong-loop", sender="other_swarm:0.1")
+    pane_worker._drain_comms(sess, f"{sess}:0.0", "0.0")
+    assert len(delivered) == 2
+    assert "loop-dropped duplicate msg" in capsys.readouterr().err
+
+
 def test_pane_respawn_argv_splits_shell_command():
     assert tasksctl.pane_respawn_argv("claude --safe") == ["claude", "--safe"]
     assert tasksctl.pane_respawn_argv("agy --dangerously-skip-permissions") == [

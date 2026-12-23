@@ -124,6 +124,29 @@ def _format_delivered_message(payload: str, sender: str | None) -> str:
     return f"aiswarm-send: from {s}: {payload}"
 
 
+_LOOP_EXEMPT_SENDERS = frozenset({"", "babysitter", "tasks", "tasks-dispatch", "cli clear"})
+_recent_deliveries: dict[tuple[str, str, str, str], list[float]] = {}
+
+
+def _is_duplicate_loop(session: str, pane: str, sender: str | None, payload: str,
+                       *, now: float | None = None, window_secs: float = 300.0,
+                       max_count: int = 2) -> bool:
+    """Return True if the same (sender, payload) was already delivered >= max_count times in window_secs."""
+    s = (sender or "").strip()
+    if s in _LOOP_EXEMPT_SENDERS or payload.strip() == "/clear":
+        return False
+    t = time.time() if now is None else now
+    key = (session, pane, s, payload.strip())
+    cutoff = t - window_secs
+    hist = [ts for ts in _recent_deliveries.get(key, ()) if ts >= cutoff]
+    if len(hist) >= max_count:
+        _recent_deliveries[key] = hist
+        return True
+    hist.append(t)
+    _recent_deliveries[key] = hist
+    return False
+
+
 def _drain_comms(session: str, target: str, pane: str, simulate: bool = False,
                  spec: dict | None = None, claim_any_message: bool = False,
                  idle_secs: float | None = None, clear_idle_secs: float = 5.0) -> None:
@@ -151,6 +174,12 @@ def _drain_comms(session: str, target: str, pane: str, simulate: bool = False,
             if not claim_delivery(session, pane, eid):
                 advance_cursor(session, pane, eid)
                 continue  # unsent
+            if not is_clear and _is_duplicate_loop(session, pane, sender, payload):
+                msg_err = f"WARNING: loop-dropped duplicate msg id={eid} for {session}:{pane} from {sender}: {payload[:80]}"
+                print(msg_err, file=sys.stderr, flush=True)
+                _log_nudge(session, target, "loop_dropped", f"from={sender} {payload}")
+                advance_cursor(session, pane, eid)
+                continue
             before = _capture_pane_tail(target) if (is_clear and not simulate) else ""
             _send_message(target, out_msg, simulate)
             log_ack(session, pane, eid, pane, target)
