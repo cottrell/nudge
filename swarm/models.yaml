@@ -9,9 +9,10 @@
 "codex:light": codex --dangerously-bypass-approvals-and-sandbox -m gpt-6-luna -c model_reasoning_effort=medium
 
 # NOTE: purposefully using DEFAULT for heavy right now (currently opus 5 as of 2026-10)
-"claude:heavy": claude --dangerously-skip-permissions
+"claude:heavy": claude --dangerously-skip-permissions --model opus
 # haiku is `light`, not `ultralight`. ultralight is reserved for local tiny-GPU and
 # weakest free-tier models. No claude model sits there.
+"claude:medium": claude --dangerously-skip-permissions --model sonnet
 "claude:light": claude --dangerously-skip-permissions --model haiku
 
 # No -m. grok models does not list grok-build. The CLI default is the model in use.
